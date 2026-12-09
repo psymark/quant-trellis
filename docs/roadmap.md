@@ -2,9 +2,11 @@
 
 Local research should run without exchange keys, a paid service, or an LLM.
 
-## Next implementation task
+The [offline walkthrough](replay.md) works with bundled synthetic data. It compares a scheduled BTC purchase with a drawdown-based purchase and exposes the decisions and accounting in text and JSON.
 
-Compare a scheduled BTC purchase and a purchase deferred until a 10% drawdown on the same synthetic candles. The owner's accounting checkpoint is 0.01 BTC and 9 USDT, worth 129 USDT at the final mark. A human can follow both decisions in the CLI, and an agent can explain the first wait and reconcile the later fill from JSON. [Walkthrough spec and acceptance cases](specs/offline-btc-replay.md)
+## Next suggested task
+
+Run both rules on the same public historical BTC/USDT spot candles with identical contributions and fee assumptions. Pin the dataset, engine version, and strategy versions so the comparison can be reproduced.
 
 ## Product milestones
 
