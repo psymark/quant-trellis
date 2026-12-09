@@ -1,5 +1,5 @@
 {
-  "label": "Synthetic walkthrough: three daily BTC/USDT candles",
+  "label": "Insufficient funds: BTC/USDT opens for purchase attempts at 10000 and 9200",
   "source": "synthetic",
   "instrument": "BTC/USDT",
   "candles": [

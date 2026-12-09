@@ -1,5 +1,5 @@
 {
-  "label": "Synthetic walkthrough: three daily BTC/USDT candles",
+  "label": "Staggered purchases: three daily BTC/USDT candles with a drawdown at candle B close",
   "source": "synthetic",
   "instrument": "BTC/USDT",
   "candles": [
