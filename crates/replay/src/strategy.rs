@@ -1,5 +1,5 @@
 //! Rules observe completed candles and retain only their own strategy state.
-//! Each close yields the same decision for every eligible purchase in a rule.
+//! Each rule makes one decision per close when any of its purchases are eligible.
 
 use rust_decimal::Decimal;
 
@@ -11,7 +11,8 @@ use crate::{
 
 pub(crate) trait Strategy {
     fn id(&self) -> StrategyId;
-    fn observe_close(&mut self, candle: &Candle) -> Result<Decision, ReplayError>;
+    fn observe_close(&mut self, _candle: &Candle) {}
+    fn decide(&self, candle: &Candle) -> Result<Decision, ReplayError>;
 }
 
 pub(crate) struct Decision {
@@ -27,7 +28,7 @@ impl Strategy for Scheduled {
         StrategyId::Scheduled
     }
 
-    fn observe_close(&mut self, _: &Candle) -> Result<Decision, ReplayError> {
+    fn decide(&self, _: &Candle) -> Result<Decision, ReplayError> {
         Ok(Decision {
             action: DecisionAction::Buy,
             reason: "This is the first eligible candle close for the scheduled purchase.",
@@ -55,9 +56,12 @@ impl Strategy for Drawdown {
         StrategyId::Drawdown
     }
 
-    fn observe_close(&mut self, candle: &Candle) -> Result<Decision, ReplayError> {
+    fn observe_close(&mut self, candle: &Candle) {
+        self.peak = self.peak.max(candle.close);
+    }
+
+    fn decide(&self, candle: &Candle) -> Result<Decision, ReplayError> {
         let close = candle.close;
-        self.peak = self.peak.max(close);
         let trigger_price = Decimal::ONE
             .checked_sub(self.threshold)
             .and_then(|fraction| exact_product(self.peak, fraction))

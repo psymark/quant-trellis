@@ -5,10 +5,10 @@ use rust_decimal::Decimal;
 
 use crate::arithmetic::POSTING_PLACES;
 
+const MAX_DIGITS: usize = Decimal::MAX_SCALE as usize + 1;
+
 pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<Decimal, String> {
-    const MAX_DIGITS: usize = Decimal::MAX_SCALE as usize + 1;
-    // Keep the original scale for ordinary literals. Bound the input to
-    // Decimal's recursive parser even when the JSON contains extensive padding.
+    // Keep the original scale for ordinary literals.
     if value.len() <= MAX_DIGITS + 2
         && let Ok(decimal) = Decimal::from_str_exact(value)
     {
@@ -46,13 +46,19 @@ pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<De
             "{subject}: {field} must have at most {POSTING_PLACES} decimal places"
         ));
     }
+    let normalized = normalize_decimal_padding(sign, whole, fraction).ok_or_else(invalid)?;
+    Decimal::from_str_exact(&normalized).map_err(|_| invalid())
+}
+
+// Bound rust_decimal's parser on heavily padded strings.
+fn normalize_decimal_padding(sign: &str, whole: &str, fraction: &str) -> Option<String> {
     let whole = whole.trim_start_matches('0');
     let fraction = fraction.trim_end_matches('0');
     if whole.len() + fraction.len() > MAX_DIGITS {
-        return Err(invalid());
+        return None;
     }
     let whole = if whole.is_empty() { "0" } else { whole };
-    Decimal::from_str_exact(&format!("{sign}{whole}.{fraction}")).map_err(|_| invalid())
+    Some(format!("{sign}{whole}.{fraction}"))
 }
 
 pub(crate) fn read_timestamp(

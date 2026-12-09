@@ -995,6 +995,57 @@ fn drawdown_rejects_an_unrepresentable_trigger_from_eight_place_inputs() {
     assert!(error.to_string().contains("drawdown trigger"), "{error}");
 }
 
+fn large_final_close() -> (CandleFile, ContributionFile) {
+    let (mut market, mut schedule) = walkthrough();
+    market.candles[0].close = dec!(200);
+    market.candles[1].open = dec!(100);
+    market.candles[1].close = dec!(100);
+    market.candles[2].open = dec!(100);
+    market.candles[2].close = dec!(100000000000000000000.00000001);
+    schedule.contributions[0].amount = dec!(101);
+    (market, schedule)
+}
+
+#[test]
+fn finished_purchases_allow_exact_equity_at_a_large_final_close() {
+    let (market, schedule) = large_final_close();
+    let result = run(&market, &schedule);
+    let json = serde_json::to_value(&result).unwrap();
+    for (index, portfolio) in result.portfolios.iter().enumerate() {
+        assert_summary(
+            &portfolio.summary,
+            Decimal::ZERO,
+            Decimal::ONE,
+            market.candles[2].close,
+        );
+        assert_eq!(
+            json["portfolios"][index]["summary"]["equity"],
+            "100000000000000000000.00000001"
+        );
+        assert!(
+            decisions(&result, portfolio.strategy)
+                .iter()
+                .all(|event| event.time < market.candles[2].close_time)
+        );
+    }
+}
+
+#[test]
+fn waiting_purchase_requires_exact_trigger_at_a_large_final_close() {
+    let (market, mut schedule) = large_final_close();
+    schedule.contributions.push(Contribution {
+        id: "c2".into(),
+        time: market.candles[2].close_time,
+        amount: dec!(101),
+        purchase_budget: dec!(100),
+    });
+    let error = replay(&market, &schedule, ReplaySettings::default()).unwrap_err();
+    assert_eq!(
+        error,
+        ReplayError::Arithmetic("calculating the drawdown trigger")
+    );
+}
+
 #[test]
 fn drawdown_serializes_the_exact_trigger_even_beyond_eight_places() {
     let (mut market, schedule) = walkthrough();
@@ -1166,6 +1217,22 @@ fn long_decimal_padding_does_not_overflow_the_parser() {
     market["candles"][0]["open"] = json!(format!("{padding}10000.{padding}"));
     let market = serde_json::from_value::<CandleFile>(market).unwrap();
     assert_eq!(market.candles[0].open, dec!(10000));
+}
+
+#[test]
+fn long_zero_padded_price_preserves_the_eighth_decimal_place() {
+    let (mut market, _) = json_inputs();
+    let padding = "0".repeat(64);
+    market["candles"][2]["open"] = json!(format!("{padding}9200.00000001{padding}"));
+    let parsed = serde_json::from_value::<CandleFile>(market.clone()).unwrap();
+    assert_eq!(parsed.candles[2].open, dec!(9200.00000001));
+
+    market["candles"][2]["open"] = json!(format!("{padding}9200.000000011{padding}"));
+    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "candle 2: open must have at most 8 decimal places"
+    );
 }
 
 #[test]
