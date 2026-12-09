@@ -504,6 +504,7 @@ name = "trellis-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "rust_decimal",
  "serde",
  "serde_json",
  "trellis-replay",
