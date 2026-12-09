@@ -1,0 +1,422 @@
+//! Merge the contribution schedule with candle events. At each timestamp:
+//! credits, completed close and decisions, then next open and fill attempts.
+//! Each phase visits the scheduled portfolio first, then the drawdown
+//! portfolio, each in contribution credit order.
+
+use std::{error::Error, fmt};
+
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+
+use crate::{
+    Candle, CandleFile, Contribution, ContributionFile,
+    arithmetic::{POSTING_PLACES, add_postings, round_usdt, round_usdt_product},
+    execution::{FillAttempt, attempt_fill},
+    ledger::Ledger,
+    result::{
+        Asset, DecisionAction, Event, EventId, EventKind, PortfolioResult, PortfolioSummary,
+        PostingCause, PurchaseLinks, PurchaseOutcome, ReplayResult, ResultSettings, StrategyId,
+    },
+    schedule::{PlannedPurchase, PurchaseState},
+    strategy::{Drawdown, Scheduled, Strategy},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplaySettings {
+    pub fee_rate: Decimal,
+    pub drawdown_threshold: Decimal,
+}
+
+impl Default for ReplaySettings {
+    fn default() -> Self {
+        Self {
+            fee_rate: Decimal::new(1, 2),
+            drawdown_threshold: Decimal::new(10, 2),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    InvalidInput(String),
+    Arithmetic(&'static str),
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput(message) => formatter.write_str(message),
+            Self::Arithmetic(operation) => {
+                write!(formatter, "decimal arithmetic failed while {operation}")
+            }
+        }
+    }
+}
+
+impl Error for ReplayError {}
+
+/// Validate the input files and replay both portfolios over their shared candles.
+pub fn replay(
+    market: &CandleFile,
+    schedule: &ContributionFile,
+    settings: ReplaySettings,
+) -> Result<ReplayResult, ReplayError> {
+    let final_candle = market.validate()?;
+    let contributions = schedule.credit_order(final_candle.close_time)?;
+    if settings.fee_rate < Decimal::ZERO {
+        return Err(ReplayError::InvalidInput(
+            "fee_rate must be non-negative".into(),
+        ));
+    }
+    if !(Decimal::ZERO..=Decimal::ONE).contains(&settings.drawdown_threshold) {
+        return Err(ReplayError::InvalidInput(
+            "drawdown_threshold must be between zero and one".into(),
+        ));
+    }
+
+    let mut portfolios = [
+        Portfolio::new(Scheduled),
+        Portfolio::new(Drawdown::new(settings.drawdown_threshold)),
+    ];
+    let mut trace = Trace::default();
+    let mut remaining = contributions.as_slice();
+
+    for (index, candle) in market.candles.iter().enumerate() {
+        let name = candle.name(index);
+        credit_through(
+            candle.open_time,
+            &mut remaining,
+            &mut portfolios,
+            &mut trace,
+        )?;
+        let open_id = trace.market(
+            candle.open_time,
+            EventKind::CandleOpened {
+                candle: name.clone(),
+                open: candle.open,
+            },
+        );
+        for portfolio in &mut portfolios {
+            portfolio.fill_at_open(candle, open_id, settings.fee_rate, &mut trace)?;
+        }
+
+        credit_through(
+            candle.close_time,
+            &mut remaining,
+            &mut portfolios,
+            &mut trace,
+        )?;
+        let close_id = trace.market(
+            candle.close_time,
+            EventKind::CandleClosed {
+                candle: name,
+                close: candle.close,
+            },
+        );
+        let final_close = index + 1 == market.candles.len();
+        for portfolio in &mut portfolios {
+            portfolio.decide_at_close(candle, close_id, final_close, &mut trace)?;
+        }
+    }
+
+    let [scheduled, drawdown] = portfolios;
+    Ok(ReplayResult {
+        schema: "quant-trellis.replay.v1",
+        candle_label: market.label.clone(),
+        contribution_label: schedule.label.clone(),
+        source: market.source.clone(),
+        instrument: market.instrument.clone(),
+        settings: ResultSettings {
+            fee_rate: settings.fee_rate,
+            fee_currency: Asset::Usdt,
+            drawdown_threshold: settings.drawdown_threshold,
+            btc_decimal_places: POSTING_PLACES,
+            btc_rounding: "down",
+            usdt_decimal_places: POSTING_PLACES,
+            usdt_rounding: "half up",
+            fill_timing: "next candle open",
+        },
+        portfolios: [
+            scheduled.into_result(final_candle)?,
+            drawdown.into_result(final_candle)?,
+        ],
+        events: trace.events,
+    })
+}
+
+fn credit_through(
+    time: DateTime<Utc>,
+    remaining: &mut &[&Contribution],
+    portfolios: &mut [Portfolio; 2],
+    trace: &mut Trace,
+) -> Result<(), ReplayError> {
+    while let Some(first) = remaining.first().filter(|first| first.time <= time) {
+        let same_time = remaining.partition_point(|entry| entry.time == first.time);
+        let (due, later) = remaining.split_at(same_time);
+        for portfolio in &mut *portfolios {
+            for contribution in due {
+                portfolio.credit(contribution, trace)?;
+            }
+        }
+        *remaining = later;
+    }
+    Ok(())
+}
+
+struct Portfolio {
+    strategy: Box<dyn Strategy>,
+    ledger: Ledger,
+    purchases: Vec<PlannedPurchase>,
+}
+
+impl Portfolio {
+    fn new(strategy: impl Strategy + 'static) -> Self {
+        Self {
+            strategy: Box::new(strategy),
+            ledger: Ledger::default(),
+            purchases: Vec::new(),
+        }
+    }
+
+    fn credit(
+        &mut self,
+        contribution: &Contribution,
+        trace: &mut Trace,
+    ) -> Result<(), ReplayError> {
+        let id = self.strategy.id();
+        let time = contribution.time;
+        let [credit_id, posting_id] = trace.next_ids();
+        let amount = round_usdt(contribution.amount);
+        let posting =
+            self.ledger
+                .post(Asset::Usdt, amount, PostingCause::Contribution(credit_id))?;
+        let links = PurchaseLinks {
+            planned_purchase_id: format!("purchase-{}", credit_id.0),
+            contribution_id: contribution.id.clone(),
+            contribution_event_id: credit_id,
+        };
+        trace.portfolio(
+            time,
+            id,
+            EventKind::ContributionCredited {
+                contribution_id: links.contribution_id.clone(),
+                planned_purchase_id: links.planned_purchase_id.clone(),
+                amount,
+                purchase_budget: contribution.purchase_budget,
+                posting_id,
+            },
+        );
+        trace.portfolio(time, id, EventKind::Posting { posting });
+        self.purchases.push(PlannedPurchase {
+            links,
+            budget: contribution.purchase_budget,
+            state: PurchaseState::Waiting(None),
+        });
+        Ok(())
+    }
+
+    fn decide_at_close(
+        &mut self,
+        candle: &Candle,
+        close_id: EventId,
+        final_close: bool,
+        trace: &mut Trace,
+    ) -> Result<(), ReplayError> {
+        let id = self.strategy.id();
+        let time = candle.close_time;
+        let decision = self.strategy.observe_close(candle)?;
+        for purchase in &mut self.purchases {
+            if !matches!(purchase.state, PurchaseState::Waiting(_)) {
+                continue;
+            }
+            let decision_id = trace.portfolio(
+                time,
+                id,
+                EventKind::Decision {
+                    purchase: purchase.links.clone(),
+                    candle_closed_id: close_id,
+                    action: decision.action,
+                    reason: decision.reason,
+                    observed_close: candle.close,
+                    drawdown: decision.drawdown,
+                },
+            );
+            purchase.state = match decision.action {
+                DecisionAction::Wait => PurchaseState::Waiting(Some(decision_id)),
+                DecisionAction::Buy if final_close => {
+                    let unfilled_id = trace.portfolio(
+                        time,
+                        id,
+                        EventKind::PurchaseUnfilled {
+                            purchase: purchase.links.clone(),
+                            decision_id,
+                            reason: "Unfilled at end of replay.",
+                        },
+                    );
+                    PurchaseState::Finished(PurchaseOutcome::UnfilledAtEndOfReplay {
+                        decision_id,
+                        unfilled_id,
+                    })
+                }
+                DecisionAction::Buy => PurchaseState::BuyRequested(decision_id),
+            };
+        }
+        Ok(())
+    }
+
+    fn fill_at_open(
+        &mut self,
+        candle: &Candle,
+        open_id: EventId,
+        fee_rate: Decimal,
+        trace: &mut Trace,
+    ) -> Result<(), ReplayError> {
+        let id = self.strategy.id();
+        let time = candle.open_time;
+        for purchase in &mut self.purchases {
+            let PurchaseState::BuyRequested(decision_id) = purchase.state else {
+                continue;
+            };
+            let available = self.ledger.cash;
+            let attempt = attempt_fill(purchase.budget, candle.open, available, fee_rate)?;
+            let outcome = match attempt {
+                FillAttempt::Filled(trade) => {
+                    let [
+                        fill_id,
+                        fee_id,
+                        cost_posting_id,
+                        btc_posting_id,
+                        fee_posting_id,
+                    ] = trace.next_ids();
+                    let cost_posting =
+                        self.ledger
+                            .post(Asset::Usdt, -trade.cost, PostingCause::Fill(fill_id))?;
+                    let btc_posting = self.ledger.post(
+                        Asset::Btc,
+                        trade.quantity,
+                        PostingCause::Fill(fill_id),
+                    )?;
+                    let fee_posting =
+                        self.ledger
+                            .post(Asset::Usdt, -trade.fee, PostingCause::Fee(fee_id))?;
+                    trace.portfolio(
+                        time,
+                        id,
+                        EventKind::Fill {
+                            purchase: purchase.links.clone(),
+                            decision_id,
+                            candle_opened_id: open_id,
+                            price: candle.open,
+                            quantity: trade.quantity,
+                            purchase_cost: trade.cost,
+                            fee_id,
+                            posting_ids: [cost_posting_id, btc_posting_id, fee_posting_id],
+                        },
+                    );
+                    trace.portfolio(
+                        time,
+                        id,
+                        EventKind::Fee {
+                            fill_id,
+                            posting_id: fee_posting_id,
+                            amount: trade.fee,
+                            currency: Asset::Usdt,
+                        },
+                    );
+                    for posting in [cost_posting, btc_posting, fee_posting] {
+                        trace.portfolio(time, id, EventKind::Posting { posting });
+                    }
+                    PurchaseOutcome::Filled {
+                        decision_id,
+                        fill_id,
+                    }
+                }
+                FillAttempt::Rejected { reason, required } => {
+                    let rejection_id = trace.portfolio(
+                        time,
+                        id,
+                        EventKind::PurchaseRejected {
+                            purchase: purchase.links.clone(),
+                            decision_id,
+                            candle_opened_id: open_id,
+                            reason,
+                            required,
+                            available,
+                        },
+                    );
+                    PurchaseOutcome::Rejected {
+                        decision_id,
+                        rejection_id,
+                    }
+                }
+            };
+            purchase.state = PurchaseState::Finished(outcome);
+        }
+        Ok(())
+    }
+
+    fn into_result(self, final_candle: &Candle) -> Result<PortfolioResult, ReplayError> {
+        let strategy = self.strategy.id();
+        let btc_value = round_usdt_product(self.ledger.btc, final_candle.close)
+            .ok_or(ReplayError::Arithmetic("valuing BTC at the final close"))?;
+        let equity = add_postings(self.ledger.cash, btc_value)
+            .ok_or(ReplayError::Arithmetic("calculating final equity"))?;
+        Ok(PortfolioResult {
+            strategy,
+            description: strategy.description(),
+            summary: PortfolioSummary {
+                cash: self.ledger.cash,
+                btc: self.ledger.btc,
+                final_close_price: final_candle.close,
+                final_close_time: final_candle.close_time,
+                btc_value,
+                equity,
+                total_contributed: self.ledger.total_contributed,
+                total_fees: self.ledger.total_fees,
+                planned_purchases: self
+                    .purchases
+                    .into_iter()
+                    .map(PlannedPurchase::into_summary)
+                    .collect(),
+            },
+        })
+    }
+}
+
+#[derive(Default)]
+struct Trace {
+    events: Vec<Event>,
+}
+
+impl Trace {
+    // Each event ID is its one-based sequence number. A group of related
+    // events can refer to one another before appending the group to the trace.
+    fn next_ids<const N: usize>(&self) -> [EventId; N] {
+        std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
+    }
+
+    fn market(&mut self, time: DateTime<Utc>, kind: EventKind) -> EventId {
+        self.record(time, None, kind)
+    }
+
+    fn portfolio(&mut self, time: DateTime<Utc>, id: StrategyId, kind: EventKind) -> EventId {
+        self.record(time, Some(id), kind)
+    }
+
+    fn record(
+        &mut self,
+        time: DateTime<Utc>,
+        portfolio: Option<StrategyId>,
+        kind: EventKind,
+    ) -> EventId {
+        let [id] = self.next_ids();
+        self.events.push(Event {
+            seq: id.0,
+            id,
+            time,
+            portfolio,
+            kind,
+        });
+        id
+    }
+}
