@@ -144,16 +144,23 @@ pub(crate) fn write_decimal<S: Serializer>(
     serializer.collect_str(value)
 }
 
-pub(crate) fn write_posting<S: Serializer>(
-    value: &Decimal,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let units = posting_units(*value).ok_or_else(|| {
-        ser::Error::custom("posting cannot be formatted exactly at 8 decimal places")
-    })?;
+/// Format a USDT amount or BTC quantity with exactly eight decimal places.
+/// Returns `None` if formatting at that precision would change the value.
+pub fn format_eight_places(value: Decimal) -> Option<String> {
+    let units = posting_units(value)?;
     let sign = if units < 0 { "-" } else { "" };
     let magnitude = units.abs();
     let whole = magnitude / UNITS_PER_WHOLE;
     let fraction = magnitude % UNITS_PER_WHOLE;
-    serializer.collect_str(&format_args!("{sign}{whole}.{fraction:08}"))
+    Some(format!("{sign}{whole}.{fraction:08}"))
+}
+
+pub(crate) fn write_posting<S: Serializer>(
+    value: &Decimal,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let formatted = format_eight_places(*value).ok_or_else(|| {
+        ser::Error::custom("posting cannot be formatted exactly at 8 decimal places")
+    })?;
+    serializer.serialize_str(&formatted)
 }
