@@ -10,6 +10,15 @@ use trellis_replay::ReplaySettings;
 
 const SCHEDULED: &str = "scheduled";
 const DRAWDOWN: &str = "drawdown";
+const SCENARIOS: [&str; 7] = [
+    "walkthrough",
+    "above-trigger",
+    "final-close-buy",
+    "insufficient-funds",
+    "future-price-change",
+    "two-purchases",
+    "two-purchases-same-time",
+];
 
 fn fixture(scenario: &str, file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -340,6 +349,10 @@ fn walkthrough_reconciles_the_two_portfolios() {
 fn text_shows_the_walkthrough_accounting_and_wait() {
     let text = String::from_utf8(stdout(run_fixture("walkthrough", None))).unwrap();
     for expected in [
+        "Sizing: floor(purchase_budget / open) to 8 BTC places",
+        "Fee basis: fee_rate x rounded purchase_cost",
+        "Drawdown peak: highest close since replay start, including the current close",
+        "Valuation price: final candle close",
         "Contribution c1: 110.00000000 USDT",
         "0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT",
         "cash 9.00000000 USDT",
@@ -417,9 +430,24 @@ fn final_close_buy_leaves_drawdown_cash_and_marks_scheduled_btc() {
 #[test]
 fn insufficient_funds_rejects_cost_plus_fee_without_posting_either() {
     let trace = replay("insufficient-funds");
-    for (portfolio, signal_candle, signal, fill_candle, open, required) in [
-        (SCHEDULED, "A", "10000", "B", "10000", "101.00000000"),
-        (DRAWDOWN, "B", "9000", "C", "9200", "100.99995152"),
+    let text = String::from_utf8(stdout(run_fixture("insufficient-funds", Some("text")))).unwrap();
+    for (portfolio, signal_candle, signal, fill_candle, open, [quantity, cost, fee, required]) in [
+        (
+            SCHEDULED,
+            "A",
+            "10000",
+            "B",
+            "10000",
+            ["0.01000000", "100.00000000", "1.00000000", "101.00000000"],
+        ),
+        (
+            DRAWDOWN,
+            "B",
+            "9000",
+            "C",
+            "9200",
+            ["0.01086956", "99.99995200", "0.99999952", "100.99995152"],
+        ),
     ] {
         let summary = summary(&trace, portfolio);
         let planned = &purchases(summary)[0];
@@ -431,6 +459,9 @@ fn insufficient_funds_rejects_cost_plus_fee_without_posting_either() {
             &[
                 ("kind", "purchase_rejected"),
                 ("reason", "insufficient_funds"),
+                ("quantity", quantity),
+                ("purchase_cost", cost),
+                ("fee", fee),
                 ("required", required),
                 ("available", "100.00000000"),
             ],
@@ -441,6 +472,15 @@ fn insufficient_funds_rejects_cost_plus_fee_without_posting_either() {
         assert_no_trade(&trace, portfolio);
         assert_mark(summary, "100.00000000", "0.00000000", "100.00000000");
         assert_eq!(summary["total_fees"], "0.00000000");
+        let text_detail = format!(
+            "insufficient funds | attempted {quantity} BTC, cost {cost} USDT, fee {fee} USDT | required {required} USDT, available 100.00000000 USDT"
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.contains(&format!("[{portfolio}] Rejected"))
+                    && line.ends_with(&text_detail)),
+            "{portfolio}: {text}"
+        );
     }
 }
 
@@ -603,15 +643,7 @@ fn json_postings_independently_reconcile_every_scenario() {
         Decimal::from_str_exact(record[key].as_str().unwrap()).unwrap()
     }
 
-    for scenario in [
-        "walkthrough",
-        "above-trigger",
-        "final-close-buy",
-        "insufficient-funds",
-        "future-price-change",
-        "two-purchases",
-        "two-purchases-same-time",
-    ] {
+    for scenario in SCENARIOS {
         let trace = replay(scenario);
         for portfolio in [SCHEDULED, DRAWDOWN] {
             let mut cash = Decimal::ZERO;
@@ -665,95 +697,286 @@ fn both_formats_produce_identical_bytes_on_repeated_runs() {
 }
 
 #[test]
-fn json_is_exactly_the_pretty_engine_result_with_a_newline() {
+fn json_matches_the_engine_result_and_ends_with_a_newline() {
     let read = |file| fs::read(fixture("walkthrough", file)).unwrap();
     let candles = serde_json::from_slice(&read("candles.json")).unwrap();
     let contributions = serde_json::from_slice(&read("contributions.json")).unwrap();
     let result =
         trellis_replay::replay(&candles, &contributions, ReplaySettings::default()).unwrap();
-    let mut expected = serde_json::to_string_pretty(&result).unwrap();
-    expected.push('\n');
-    assert_eq!(
-        stdout(run_fixture("walkthrough", Some("json"))),
-        expected.as_bytes()
-    );
+    let output = stdout(run_fixture("walkthrough", Some("json")));
+    assert_eq!(output.last(), Some(&b'\n'));
+    let actual: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(actual, serde_json::to_value(result).unwrap());
 }
 
-struct TempMarket(PathBuf);
+#[test]
+fn every_fixture_succeeds_in_both_formats() {
+    for scenario in SCENARIOS {
+        let text = String::from_utf8(stdout(run_fixture(scenario, Some("text")))).unwrap();
+        assert!(text.contains("Final valuation"), "{scenario}");
+        assert_eq!(replay(scenario)["instrument"], "BTC/USDT", "{scenario}");
+    }
+}
 
-impl TempMarket {
-    fn new(name: &str) -> Self {
-        Self(std::env::temp_dir().join(format!("trellis-cli-{}-{name}.json", std::process::id())))
+#[derive(Clone, Copy)]
+enum InputFile {
+    Candles,
+    Contributions,
+}
+
+struct TempInput {
+    path: PathBuf,
+    kind: InputFile,
+}
+
+impl TempInput {
+    fn new(name: &str, kind: InputFile) -> Self {
+        Self {
+            path: std::env::temp_dir()
+                .join(format!("trellis-cli-{}-{name}.json", std::process::id())),
+            kind,
+        }
     }
 
-    fn with_change(name: &str, change: impl FnOnce(&mut Value)) -> Self {
-        let file = Self::new(name);
-        let input = fs::read(fixture("walkthrough", "candles.json")).unwrap();
-        let mut candles = serde_json::from_slice(&input).unwrap();
-        change(&mut candles);
-        fs::write(&file.0, serde_json::to_vec(&candles).unwrap()).unwrap();
+    fn with_change(name: &str, kind: InputFile, change: impl FnOnce(&mut Value)) -> Self {
+        let file = Self::new(name, kind);
+        let filename = match kind {
+            InputFile::Candles => "candles.json",
+            InputFile::Contributions => "contributions.json",
+        };
+        let input = fs::read(fixture("walkthrough", filename)).unwrap();
+        let mut data = serde_json::from_slice(&input).unwrap();
+        change(&mut data);
+        fs::write(&file.path, serde_json::to_vec_pretty(&data).unwrap()).unwrap();
         file
     }
 
-    fn run(&self) -> Output {
-        run(
-            &self.0,
-            &fixture("walkthrough", "contributions.json"),
-            Some("json"),
-        )
+    fn run(&self, format: &str) -> Output {
+        match self.kind {
+            InputFile::Candles => run(
+                &self.path,
+                &fixture("walkthrough", "contributions.json"),
+                Some(format),
+            ),
+            InputFile::Contributions => run(
+                &fixture("walkthrough", "candles.json"),
+                &self.path,
+                Some(format),
+            ),
+        }
     }
 }
 
-impl Drop for TempMarket {
+impl Drop for TempInput {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(&self.path);
     }
 }
 
 #[test]
 fn owner_exercise_marks_scheduled_btc_at_11000() {
-    let market = TempMarket::with_change("exercise", |input| {
+    let market = TempInput::with_change("exercise", InputFile::Candles, |input| {
         input["candles"][2]["close"] = json!("11000");
     });
-    let trace: Value = serde_json::from_slice(&stdout(market.run())).unwrap();
+    let trace: Value = serde_json::from_slice(&stdout(market.run("json"))).unwrap();
     let scheduled = summary(&trace, SCHEDULED);
     assert_eq!(scheduled["final_close_price"], "11000");
     assert_mark(scheduled, "9.00000000", "0.01000000", "119.00000000");
 }
 
-fn assert_error(market: &TempMarket, message: &str) {
-    let output = market.run();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
+fn assert_error(input: &TempInput, messages: &[&str]) {
+    let output = input.run("json");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains(market.0.to_str().unwrap()), "{stderr}");
-    assert!(stderr.contains(message), "{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(output.stdout.is_empty());
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(stderr.contains(input.path.to_str().unwrap()), "{stderr}");
+    for message in messages {
+        assert!(stderr.contains(message), "missing {message:?} in {stderr}");
+    }
 }
 
 #[test]
 fn missing_file_reports_its_path() {
-    assert_error(&TempMarket::new("missing"), "reading");
+    assert_error(&TempInput::new("missing", InputFile::Candles), &["reading"]);
 }
 
 #[test]
 fn malformed_json_reports_its_path() {
-    let market = TempMarket::new("malformed");
-    fs::write(&market.0, br#"{"label": }"#).unwrap();
-    assert_error(&market, "expected value");
+    let market = TempInput::new("malformed", InputFile::Candles);
+    fs::write(&market.path, br#"{"label": }"#).unwrap();
+    assert_error(&market, &["expected value"]);
 }
 
 #[test]
 fn numeric_json_decimal_reports_its_path() {
-    let market = TempMarket::with_change("numeric", |input| {
+    let market = TempInput::with_change("numeric", InputFile::Candles, |input| {
         input["candles"][0]["open"] = json!(10000);
     });
-    assert_error(&market, "expected a string");
+    assert_error(&market, &["expected a string"]);
 }
 
 #[test]
 fn invalid_engine_input_reports_its_path_and_reason() {
-    let market = TempMarket::with_change("invalid", |input| {
+    let market = TempInput::with_change("invalid", InputFile::Candles, |input| {
         input["candles"] = json!([]);
     });
-    assert_error(&market, "candle list is empty");
+    assert_error(&market, &["candle list is empty"]);
+}
+
+#[test]
+fn rejects_nonzero_ninth_decimal_digits_by_field() {
+    for (kind, collection, field, value) in [
+        (InputFile::Candles, "candles", "open", "10000.000000001"),
+        (InputFile::Candles, "candles", "close", "10000.000000001"),
+        (
+            InputFile::Contributions,
+            "contributions",
+            "amount",
+            "110.000000001",
+        ),
+        (
+            InputFile::Contributions,
+            "contributions",
+            "purchase_budget",
+            "100.000000001",
+        ),
+    ] {
+        let input = TempInput::with_change(field, kind, |input| {
+            input[collection][0][field] = json!(value);
+        });
+        assert_error(
+            &input,
+            &[&format!("{field} must have at most 8 decimal places")],
+        );
+    }
+}
+
+#[test]
+fn rejects_subnanosecond_timestamps_by_field() {
+    for (kind, collection, subject, field) in [
+        (InputFile::Candles, "candles", "candle A", "open_time"),
+        (InputFile::Candles, "candles", "candle A", "close_time"),
+        (
+            InputFile::Contributions,
+            "contributions",
+            "contribution \"c1\"",
+            "time",
+        ),
+    ] {
+        let input = TempInput::with_change(field, kind, |input| {
+            input[collection][0][field] = json!("2026-01-01T00:00:00.0000000001Z");
+        });
+        assert_error(
+            &input,
+            &[&format!(
+                "{subject}: {field} has a nonzero fractional-second digit beyond the ninth place"
+            )],
+        );
+    }
+}
+
+#[test]
+fn rejects_unknown_fields_in_each_input_object() {
+    for (kind, collection) in [
+        (InputFile::Candles, "candles"),
+        (InputFile::Contributions, "contributions"),
+    ] {
+        let file = TempInput::with_change(collection, kind, |input| {
+            input["unexpected_file_field"] = json!(true);
+        });
+        assert_error(&file, &["unknown field `unexpected_file_field`"]);
+
+        let item = TempInput::with_change(&format!("{collection}-item"), kind, |input| {
+            input[collection][0]["unexpected_item_field"] = json!(true);
+        });
+        assert_error(&item, &["unknown field `unexpected_item_field`"]);
+    }
+}
+
+#[test]
+fn accepts_decimal_trailing_zeros() {
+    let contributions =
+        TempInput::with_change("trailing-zeros", InputFile::Contributions, |input| {
+            input["contributions"][0]["purchase_budget"] = json!("100.0000000000");
+        });
+    let trace: Value = serde_json::from_slice(&stdout(contributions.run("json"))).unwrap();
+    assert_eq!(trace, replay("walkthrough"));
+}
+
+#[test]
+fn large_contribution_in_one_candle_never_panics() {
+    let market = TempInput::with_change("one-candle", InputFile::Candles, |input| {
+        input["candles"].as_array_mut().unwrap().truncate(1);
+    });
+    let contributions =
+        TempInput::with_change("large-contribution", InputFile::Contributions, |input| {
+            input["contributions"][0]["amount"] = json!("100000000000000000000000");
+        });
+    let expected = "100000000000000000000000.00000000";
+    for format in ["text", "json"] {
+        let output = run(&market.path, &contributions.path, Some(format));
+        match output.status.code() {
+            Some(0) => {
+                let bytes = stdout(output);
+                if format == "json" {
+                    let trace: Value = serde_json::from_slice(&bytes).unwrap();
+                    for portfolio in [SCHEDULED, DRAWDOWN] {
+                        assert_eq!(summary(&trace, portfolio)["cash"], expected);
+                    }
+                } else {
+                    let text = String::from_utf8(bytes).unwrap();
+                    for portfolio in [SCHEDULED, DRAWDOWN] {
+                        assert!(
+                            text.contains(&format!("[{portfolio}] {expected} USDT cash")),
+                            "{text}"
+                        );
+                    }
+                }
+            }
+            Some(1) => {
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(output.stdout.is_empty());
+                assert!(
+                    stderr.contains("decimal arithmetic failed while"),
+                    "{stderr}"
+                );
+                assert!(!stderr.contains("panicked"), "{stderr}");
+            }
+            code => panic!(
+                "{format} exited {code:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        }
+    }
+}
+
+#[test]
+fn reports_the_exact_drawdown_trigger_and_floored_observation() {
+    let market = TempInput::with_change("drawdown-precision", InputFile::Candles, |input| {
+        input["candles"][0]["close"] = json!("1.00000001");
+        input["candles"][1]["close"] = json!("0.90000001");
+    });
+    let trace: Value = serde_json::from_slice(&stdout(market.run("json"))).unwrap();
+    let decision = events(&trace)
+        .iter()
+        .find(|event| {
+            event["kind"] == "decision"
+                && event["portfolio"] == DRAWDOWN
+                && event["observed_close"] == "0.90000001"
+        })
+        .unwrap();
+    fields(
+        decision,
+        &[
+            ("action", "wait"),
+            ("drawdown", "0.09999999"),
+            ("trigger_price", "0.9000000090"),
+        ],
+    );
+    let text = String::from_utf8(stdout(market.run("text"))).unwrap();
+    assert!(
+        text.contains("drawdown 0.09999999 (threshold 0.10) | trigger 0.9000000090"),
+        "{text}"
+    );
 }

@@ -8,10 +8,9 @@ name = "trellis"
 path = "src/main.rs"
 
 [dependencies]
+chrono.workspace = true
 clap.workspace = true
+rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 trellis-replay = { path = "../replay" }
-
-[dev-dependencies]
-rust_decimal.workspace = true

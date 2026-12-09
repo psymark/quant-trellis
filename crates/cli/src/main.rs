@@ -65,10 +65,7 @@ fn run(command: Command) -> Result<(), String> {
 
     let mut stdout = io::stdout().lock();
     match format {
-        Format::Text => {
-            let trace = serde_json::to_value(&result).map_err(|error| error.to_string())?;
-            text::render(&mut stdout, &trace)
-        }
+        Format::Text => text::render(&mut stdout, &result),
         Format::Json => {
             let json = serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
             writeln!(stdout, "{json}")
