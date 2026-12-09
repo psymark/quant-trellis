@@ -1,0 +1,9 @@
+{
+  "label": "Two 110 USDT contributions with 100 USDT purchase budgets",
+  "source": "synthetic",
+  "currency": "USDT",
+  "contributions": [
+    {"id": "c1", "time": "2026-01-01T00:00:00Z", "amount": "110", "purchase_budget": "100"},
+    {"id": "c2", "time": "2026-01-01T00:00:00Z", "amount": "110", "purchase_budget": "100"}
+  ]
+}
