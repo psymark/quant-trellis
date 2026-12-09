@@ -1,0 +1,10 @@
+{
+  "label": "Synthetic walkthrough: three daily BTC/USDT candles",
+  "source": "synthetic",
+  "instrument": "BTC/USDT",
+  "candles": [
+    {"label": "A", "open_time": "2026-01-01T00:00:00Z", "close_time": "2026-01-02T00:00:00Z", "open": "10000", "close": "10000"},
+    {"label": "B", "open_time": "2026-01-02T00:00:00Z", "close_time": "2026-01-03T00:00:00Z", "open": "10000", "close": "9000"},
+    {"label": "C", "open_time": "2026-01-03T00:00:00Z", "close_time": "2026-01-04T00:00:00Z", "open": "9200", "close": "12000"}
+  ]
+}
