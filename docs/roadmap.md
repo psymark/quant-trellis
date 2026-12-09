@@ -1,6 +1,6 @@
 # Roadmap
 
-Quant Trellis aims to let people and agents ask a strategy question, reproduce the experiment locally, and inspect the reason for every decision. A tested strategy version can move through paper trading to human-authorized live trading. Local research should run without exchange keys, a paid service, or an LLM.
+Local research should run without exchange keys, a paid service, or an LLM.
 
 ## Next implementation task
 
