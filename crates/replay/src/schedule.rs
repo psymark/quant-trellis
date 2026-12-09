@@ -1,0 +1,104 @@
+//! Contribution credits and the one planned purchase each credit creates.
+//!
+//! Entries are credited by time, using input order to break ties. Each
+//! purchase uses its own budget for sizing, while the portfolio's current cash
+//! covers the cost and the fee.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+
+use crate::{
+    ReplayError,
+    arithmetic::read_decimal,
+    result::{EventId, PlannedPurchaseSummary, PurchaseLinks, PurchaseOutcome},
+};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContributionFile {
+    pub label: String,
+    pub currency: String,
+    pub contributions: Vec<Contribution>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Contribution {
+    pub id: String,
+    pub time: DateTime<Utc>,
+    #[serde(deserialize_with = "read_decimal")]
+    pub amount: Decimal,
+    #[serde(deserialize_with = "read_decimal")]
+    pub purchase_budget: Decimal,
+}
+
+impl ContributionFile {
+    pub(crate) fn credit_order(
+        &self,
+        final_close: DateTime<Utc>,
+    ) -> Result<Vec<&Contribution>, ReplayError> {
+        if self.currency != "USDT" {
+            return Err(ReplayError::InvalidInput(format!(
+                "expected contribution currency USDT, got {:?}",
+                self.currency
+            )));
+        }
+
+        let mut ids = BTreeSet::new();
+        for contribution in &self.contributions {
+            let error = |message| {
+                ReplayError::InvalidInput(format!("contribution {:?}: {message}", contribution.id))
+            };
+            if contribution.amount <= Decimal::ZERO {
+                return Err(error("amount must be positive"));
+            }
+            if contribution.purchase_budget <= Decimal::ZERO {
+                return Err(error("purchase_budget must be positive"));
+            }
+            if contribution.purchase_budget > contribution.amount {
+                return Err(error("purchase_budget exceeds amount"));
+            }
+            if !ids.insert(&contribution.id) {
+                return Err(error("duplicate contribution id"));
+            }
+            if contribution.time > final_close {
+                return Err(error("time is after the final candle close"));
+            }
+        }
+        let mut ordered = self.contributions.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|contribution| contribution.time);
+        Ok(ordered)
+    }
+}
+
+pub(crate) struct PlannedPurchase {
+    pub links: PurchaseLinks,
+    pub budget: Decimal,
+    pub state: PurchaseState,
+}
+
+pub(crate) enum PurchaseState {
+    Waiting(Option<EventId>),
+    BuyRequested(EventId),
+    Finished(PurchaseOutcome),
+}
+
+impl PlannedPurchase {
+    pub fn into_summary(self) -> PlannedPurchaseSummary {
+        let outcome = match self.state {
+            PurchaseState::Waiting(last_decision_id) => {
+                PurchaseOutcome::WaitingAtEndOfReplay { last_decision_id }
+            }
+            PurchaseState::Finished(outcome) => outcome,
+            PurchaseState::BuyRequested(_) => {
+                unreachable!("the next open or final close resolves every buy request")
+            }
+        };
+        PlannedPurchaseSummary {
+            links: self.links,
+            purchase_budget: self.budget,
+            outcome,
+        }
+    }
+}
