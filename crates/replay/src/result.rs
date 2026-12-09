@@ -1,0 +1,257 @@
+//! The public replay trace. Event links use the same IDs as the events array.
+
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::Serialize;
+
+use crate::arithmetic::{write_decimal, write_posting};
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ReplayResult {
+    pub schema: &'static str,
+    pub candle_label: String,
+    pub contribution_label: String,
+    pub source: String,
+    pub instrument: String,
+    pub settings: ResultSettings,
+    pub portfolios: [PortfolioResult; 2],
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ResultSettings {
+    #[serde(serialize_with = "write_decimal")]
+    pub fee_rate: Decimal,
+    pub fee_currency: Asset,
+    #[serde(serialize_with = "write_decimal")]
+    pub drawdown_threshold: Decimal,
+    pub btc_decimal_places: u32,
+    pub btc_rounding: &'static str,
+    pub usdt_decimal_places: u32,
+    pub usdt_rounding: &'static str,
+    pub fill_timing: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyId {
+    Scheduled,
+    Drawdown,
+}
+
+impl StrategyId {
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Scheduled => "Buy at the first eligible candle close.",
+            Self::Drawdown => "Wait for a close at or below the drawdown trigger.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct EventId(pub usize);
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Event {
+    pub seq: usize,
+    pub id: EventId,
+    pub time: DateTime<Utc>,
+    pub portfolio: Option<StrategyId>,
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventKind {
+    ContributionCredited {
+        contribution_id: String,
+        planned_purchase_id: String,
+        #[serde(serialize_with = "write_posting")]
+        amount: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        purchase_budget: Decimal,
+        posting_id: EventId,
+    },
+    CandleClosed {
+        candle: String,
+        #[serde(serialize_with = "write_decimal")]
+        close: Decimal,
+    },
+    Decision {
+        #[serde(flatten)]
+        purchase: PurchaseLinks,
+        candle_closed_id: EventId,
+        action: DecisionAction,
+        reason: &'static str,
+        #[serde(serialize_with = "write_decimal")]
+        observed_close: Decimal,
+        #[serde(flatten)]
+        drawdown: Option<DrawdownObservation>,
+    },
+    CandleOpened {
+        candle: String,
+        #[serde(serialize_with = "write_decimal")]
+        open: Decimal,
+    },
+    Fill {
+        #[serde(flatten)]
+        purchase: PurchaseLinks,
+        decision_id: EventId,
+        candle_opened_id: EventId,
+        #[serde(serialize_with = "write_decimal")]
+        price: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        quantity: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        purchase_cost: Decimal,
+        fee_id: EventId,
+        posting_ids: [EventId; 3],
+    },
+    Fee {
+        fill_id: EventId,
+        posting_id: EventId,
+        #[serde(serialize_with = "write_posting")]
+        amount: Decimal,
+        currency: Asset,
+    },
+    Posting {
+        #[serde(flatten)]
+        posting: Posting,
+    },
+    PurchaseRejected {
+        #[serde(flatten)]
+        purchase: PurchaseLinks,
+        decision_id: EventId,
+        candle_opened_id: EventId,
+        reason: RejectionReason,
+        #[serde(serialize_with = "write_posting")]
+        required: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        available: Decimal,
+    },
+    PurchaseUnfilled {
+        #[serde(flatten)]
+        purchase: PurchaseLinks,
+        decision_id: EventId,
+        reason: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PurchaseLinks {
+    pub planned_purchase_id: String,
+    pub contribution_id: String,
+    pub contribution_event_id: EventId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionAction {
+    Buy,
+    Wait,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DrawdownObservation {
+    #[serde(serialize_with = "write_decimal")]
+    pub peak: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub drawdown: Decimal,
+    #[serde(serialize_with = "write_decimal")]
+    pub threshold: Decimal,
+    /// Displayed at Decimal precision. The rule compares the exact ratio.
+    #[serde(serialize_with = "write_decimal")]
+    pub trigger_price: Decimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectionReason {
+    InsufficientFunds,
+    ZeroQuantity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Asset {
+    Usdt,
+    Btc,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Posting {
+    pub asset: Asset,
+    #[serde(serialize_with = "write_posting")]
+    pub amount: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub balance_after: Decimal,
+    #[serde(flatten)]
+    pub cause: PostingCause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "cause", content = "cause_id", rename_all = "snake_case")]
+pub enum PostingCause {
+    Contribution(EventId),
+    Fill(EventId),
+    Fee(EventId),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PortfolioResult {
+    pub strategy: StrategyId,
+    pub description: &'static str,
+    pub summary: PortfolioSummary,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PortfolioSummary {
+    #[serde(serialize_with = "write_posting")]
+    pub cash: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub btc: Decimal,
+    #[serde(serialize_with = "write_decimal")]
+    pub final_close_price: Decimal,
+    pub final_close_time: DateTime<Utc>,
+    #[serde(serialize_with = "write_posting")]
+    pub btc_value: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub equity: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub total_contributed: Decimal,
+    #[serde(serialize_with = "write_posting")]
+    pub total_fees: Decimal,
+    pub planned_purchases: Vec<PlannedPurchaseSummary>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PlannedPurchaseSummary {
+    #[serde(flatten)]
+    pub links: PurchaseLinks,
+    #[serde(serialize_with = "write_posting")]
+    pub purchase_budget: Decimal,
+    #[serde(flatten)]
+    pub outcome: PurchaseOutcome,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PurchaseOutcome {
+    Filled {
+        decision_id: EventId,
+        fill_id: EventId,
+    },
+    Rejected {
+        decision_id: EventId,
+        rejection_id: EventId,
+    },
+    UnfilledAtEndOfReplay {
+        decision_id: EventId,
+        unfilled_id: EventId,
+    },
+    WaitingAtEndOfReplay {
+        last_decision_id: Option<EventId>,
+    },
+}
