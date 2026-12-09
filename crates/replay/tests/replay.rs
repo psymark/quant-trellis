@@ -6,8 +6,8 @@ use rust_decimal_macros::dec;
 use serde_json::{Value, json};
 use trellis_replay::{
     Asset, Candle, CandleFile, Contribution, ContributionFile, DecisionAction, Event, EventId,
-    EventKind, PortfolioSummary, PostingCause, PurchaseOutcome, RejectionReason, ReplayError,
-    ReplayResult, ReplaySettings, StrategyId, replay,
+    EventKind, PortfolioSummary, Posting, PostingCause, PurchaseOutcome, RejectionReason,
+    ReplayError, ReplayResult, ReplaySettings, StrategyId, format_eight_places, replay,
 };
 
 fn time(value: &str) -> DateTime<Utc> {
@@ -1076,14 +1076,40 @@ fn json_rejects_subnanosecond_times_that_change_replay_order() {
             "amount": "1", "purchase_budget": "1"
         }));
     let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
-    assert!(error.to_string().contains("fractional-second"), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "contribution \"c2\": time has a nonzero fractional-second digit beyond the ninth place"
+    );
 
-    for (index, field) in [(0, "close_time"), (1, "open_time")] {
+    for (index, label, field) in [(0, "A", "close_time"), (1, "B", "open_time")] {
         let mut input = market.clone();
         input["candles"][index][field] = json!("2026-01-02T00:00:00.0000000001Z");
         let error = serde_json::from_value::<CandleFile>(input).unwrap_err();
-        assert!(error.to_string().contains("fractional-second"), "{error}");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "candle {label}: {field} has a nonzero fractional-second digit beyond the ninth place"
+            )
+        );
     }
+}
+
+#[test]
+fn malformed_timestamps_name_the_record_and_field() {
+    let (mut market, mut schedule) = json_inputs();
+    market["candles"][0]["open_time"] = json!("not a timestamp");
+    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "candle A: open_time is not an RFC 3339 timestamp"
+    );
+
+    schedule["contributions"][0]["time"] = json!("not a timestamp");
+    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "contribution \"c1\": time is not an RFC 3339 timestamp"
+    );
 }
 
 #[test]
@@ -1180,6 +1206,37 @@ fn large_deposit_serializes_all_digits_and_eight_places() {
     assert_eq!(json["events"][0]["amount"], expected);
     assert_eq!(json["events"][1]["balance_after"], expected);
     assert_eq!(json["portfolios"][0]["summary"]["cash"], expected);
+}
+
+#[test]
+fn eight_place_formatter_matches_json() {
+    for (asset, value, expected) in [
+        (Asset::Usdt, Decimal::ZERO, "0.00000000"),
+        (Asset::Usdt, dec!(-99.999952), "-99.99995200"),
+        (Asset::Btc, dec!(0.0000000100), "0.00000001"),
+        (
+            Asset::Usdt,
+            Decimal::MAX,
+            "79228162514264337593543950335.00000000",
+        ),
+    ] {
+        let formatted = format_eight_places(value).unwrap();
+        assert_eq!(formatted, expected);
+        let posting = Posting {
+            asset,
+            amount: value,
+            balance_after: value,
+            cause: PostingCause::Fill(EventId(1)),
+        };
+        let json = serde_json::to_value(posting).unwrap();
+        assert_eq!(json["amount"], formatted);
+        assert_eq!(json["balance_after"], formatted);
+    }
+}
+
+#[test]
+fn eight_place_formatter_rejects_inexact_values() {
+    assert_eq!(format_eight_places(dec!(0.000000001)), None);
 }
 
 #[test]

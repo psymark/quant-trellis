@@ -2,7 +2,6 @@
 
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Deserializer, de};
 
 use crate::arithmetic::POSTING_PLACES;
 
@@ -56,10 +55,11 @@ pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<De
     Decimal::from_str_exact(&format!("{sign}{whole}.{fraction}")).map_err(|_| invalid())
 }
 
-pub(crate) fn read_timestamp<'de, D: Deserializer<'de>>(
-    source: D,
-) -> Result<DateTime<Utc>, D::Error> {
-    let value = String::deserialize(source)?;
+pub(crate) fn read_timestamp(
+    value: &str,
+    subject: &str,
+    field: &str,
+) -> Result<DateTime<Utc>, String> {
     if value.split_once('.').is_some_and(|(_, fraction)| {
         fraction
             .bytes()
@@ -67,11 +67,11 @@ pub(crate) fn read_timestamp<'de, D: Deserializer<'de>>(
             .skip(9)
             .any(|digit| digit != b'0')
     }) {
-        return Err(de::Error::custom(format_args!(
-            "timestamp {value:?} has a nonzero fractional-second digit beyond the ninth place"
-        )));
+        return Err(format!(
+            "{subject}: {field} has a nonzero fractional-second digit beyond the ninth place"
+        ));
     }
-    DateTime::parse_from_rfc3339(&value)
+    DateTime::parse_from_rfc3339(value)
         .map(|time| time.to_utc())
-        .map_err(de::Error::custom)
+        .map_err(|_| format!("{subject}: {field} is not an RFC 3339 timestamp"))
 }
