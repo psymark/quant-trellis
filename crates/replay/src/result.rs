@@ -30,6 +30,10 @@ pub struct ResultSettings {
     pub usdt_decimal_places: u32,
     pub usdt_rounding: &'static str,
     pub fill_timing: &'static str,
+    pub sizing: &'static str,
+    pub fee_basis: &'static str,
+    pub drawdown_peak: &'static str,
+    pub valuation_price: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,7 +46,9 @@ pub enum StrategyId {
 impl StrategyId {
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Self::Scheduled => "Buy at the first eligible candle close.",
+            Self::Scheduled => {
+                "Request a buy at the first eligible candle close for a fill at the next open."
+            }
             Self::Drawdown => "Wait for a close at or below the drawdown trigger.",
         }
     }
@@ -127,6 +133,12 @@ pub enum EventKind {
         candle_opened_id: EventId,
         reason: RejectionReason,
         #[serde(serialize_with = "write_posting")]
+        quantity: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        purchase_cost: Decimal,
+        #[serde(serialize_with = "write_posting")]
+        fee: Decimal,
+        #[serde(serialize_with = "write_posting")]
         required: Decimal,
         #[serde(serialize_with = "write_posting")]
         available: Decimal,
@@ -161,7 +173,7 @@ pub struct DrawdownObservation {
     pub drawdown: Decimal,
     #[serde(serialize_with = "write_decimal")]
     pub threshold: Decimal,
-    /// Displayed at Decimal precision. The rule compares the exact ratio.
+    /// Exact price used by the rule to decide whether to buy.
     #[serde(serialize_with = "write_decimal")]
     pub trigger_price: Decimal,
 }

@@ -1,13 +1,11 @@
 //! Rules observe completed candles and retain only their own strategy state.
 //! Each close yields the same decision for every eligible purchase in a rule.
 
-use std::cmp::Ordering;
-
 use rust_decimal::Decimal;
 
 use crate::{
     Candle, ReplayError,
-    arithmetic::{POSTING_PLACES, scaled_quotient},
+    arithmetic::{exact_product, floor_drawdown},
     result::{DecisionAction, DrawdownObservation, StrategyId},
 };
 
@@ -60,21 +58,11 @@ impl Strategy for Drawdown {
     fn observe_close(&mut self, candle: &Candle) -> Result<Decision, ReplayError> {
         let close = candle.close;
         self.peak = self.peak.max(close);
-        let trigger_fraction = Decimal::ONE - self.threshold;
-        let trigger_price = self
-            .peak
-            .checked_mul(trigger_fraction)
+        let trigger_price = Decimal::ONE
+            .checked_sub(self.threshold)
+            .and_then(|fraction| exact_product(self.peak, fraction))
             .ok_or(ReplayError::Arithmetic("calculating the drawdown trigger"))?;
-        // Compare close / peak with the trigger fraction. The remainder
-        // distinguishes exact equality from a close just above the trigger.
-        let ratio = scaled_quotient(close, self.peak, trigger_fraction.scale())
-            .ok_or(ReplayError::Arithmetic("comparing the drawdown trigger"))?;
-        let at_or_below_trigger = match ratio.units.cmp(&trigger_fraction.mantissa()) {
-            Ordering::Less => true,
-            Ordering::Equal => ratio.exact,
-            Ordering::Greater => false,
-        };
-        let (action, reason) = if at_or_below_trigger {
+        let (action, reason) = if close <= trigger_price {
             (
                 DecisionAction::Buy,
                 "The close is at or below the drawdown trigger price.",
@@ -86,14 +74,8 @@ impl Strategy for Drawdown {
             )
         };
 
-        // Drawdown is one minus this ratio. On an exact half, rounding the
-        // ratio down therefore rounds the drawdown up.
-        let ratio = scaled_quotient(close, self.peak, POSTING_PLACES)
+        let drawdown = floor_drawdown(self.peak, close)
             .ok_or(ReplayError::Arithmetic("calculating the observed drawdown"))?;
-        let ratio_units = ratio.units + i128::from(ratio.fraction_vs_half == Ordering::Greater);
-        let drawdown_units = 10_i128.pow(POSTING_PLACES) - ratio_units;
-        let drawdown = Decimal::try_from_i128_with_scale(drawdown_units, POSTING_PLACES)
-            .map_err(|_| ReplayError::Arithmetic("displaying the observed drawdown"))?;
         Ok(Decision {
             action,
             reason,

@@ -674,7 +674,7 @@ fn rounds_cost_and_fee_half_up_and_accepts_exactly_required_cash() {
         scheduled.planned_purchases[0].outcome,
         PurchaseOutcome::Rejected { .. }
     ));
-    schedule.contributions[0].amount = dec!(0.000000045);
+    schedule.contributions[0].amount = dec!(0.00000005);
     let result = replay(&market, &schedule, settings).unwrap();
     assert_fill(
         &result,
@@ -782,7 +782,11 @@ fn json_inputs_and_result_round_trip_with_decimal_strings() {
         json!({
             "fee_rate": "0.01", "fee_currency": "USDT", "drawdown_threshold": "0.10",
             "btc_decimal_places": 8, "btc_rounding": "down", "usdt_decimal_places": 8,
-            "usdt_rounding": "half up", "fill_timing": "next candle open"
+            "usdt_rounding": "half up", "fill_timing": "next candle open",
+            "sizing": "floor(purchase_budget / open) to 8 BTC places",
+            "fee_basis": "fee_rate x rounded purchase_cost",
+            "drawdown_peak": "highest close since replay start, including the current close",
+            "valuation_price": "final candle close"
         })
     );
     let summary = &json["portfolios"][0]["summary"];
@@ -939,9 +943,9 @@ fn repeated_runs_serialize_to_identical_bytes() {
 }
 
 #[test]
-fn a_fraction_below_one_satoshi_rounds_down_even_near_decimal_precision() {
+fn a_fraction_below_one_satoshi_rounds_down() {
     let (mut market, mut schedule) = walkthrough();
-    schedule.contributions[0].purchase_budget = dec!(9.999999999999999999999999999);
+    schedule.contributions[0].purchase_budget = dec!(9.99999999);
     market.candles[1].open = dec!(1000000000);
     let result = run(&market, &schedule);
     assert!(fills(&result, StrategyId::Scheduled).is_empty());
@@ -961,7 +965,7 @@ fn a_fraction_below_one_satoshi_rounds_down_even_near_decimal_precision() {
 #[test]
 fn a_cost_just_below_a_half_tick_rounds_to_the_lower_tick() {
     let (mut market, mut schedule) = walkthrough();
-    market.candles[1].open = dec!(2.4999999999999999999999999999);
+    market.candles[1].open = dec!(2.49999999);
     schedule.contributions[0].purchase_budget = dec!(0.00000003);
     let result = run(&market, &schedule);
     assert_fill(
@@ -979,18 +983,283 @@ fn a_cost_just_below_a_half_tick_rounds_to_the_lower_tick() {
 }
 
 #[test]
-fn drawdown_compares_exact_ratio_when_trigger_exceeds_decimal_precision() {
+fn drawdown_rejects_an_unrepresentable_trigger_from_eight_place_inputs() {
     let (mut market, schedule) = walkthrough();
-    market.candles[0].close = dec!(1.0000000000000000000000000001);
-    market.candles[1].close = dec!(0.9000000000000000000000000001);
+    market.candles[0].close = dec!(123456789012345678901.12345678);
+    let settings = ReplaySettings {
+        drawdown_threshold: dec!(0.12345678),
+        ..ReplaySettings::default()
+    };
+    let error = replay(&market, &schedule, settings).unwrap_err();
+    assert!(matches!(error, ReplayError::Arithmetic(_)));
+    assert!(error.to_string().contains("drawdown trigger"), "{error}");
+}
+
+#[test]
+fn drawdown_serializes_the_exact_trigger_even_beyond_eight_places() {
+    let (mut market, schedule) = walkthrough();
+    market.candles[0].close = dec!(1.00000001);
+    market.candles[1].close = dec!(0.90000001);
     let result = run(&market, &schedule);
+    let decision = decisions(&result, StrategyId::Drawdown)[1];
     assert!(matches!(
-        decisions(&result, StrategyId::Drawdown)[1].kind,
+        decision.kind,
         EventKind::Decision {
             action: DecisionAction::Wait,
             ..
         }
     ));
+    let json = serde_json::to_value(decision).unwrap();
+    assert_eq!(json["trigger_price"], "0.9000000090");
+}
+
+#[test]
+fn replay_rejects_every_input_field_with_a_nonzero_ninth_decimal() {
+    let (market, schedule) = walkthrough();
+    for (field, price) in [
+        ("open", dec!(10000.000000001)),
+        ("close", dec!(9000.000000001)),
+    ] {
+        let mut input = market.clone();
+        if field == "open" {
+            input.candles[1].open = price;
+        } else {
+            input.candles[1].close = price;
+        }
+        assert_input_error(&input, &schedule, &format!("candle B: {field}"));
+    }
+    for (field, amount) in [
+        ("amount", dec!(110.000000005)),
+        ("purchase_budget", dec!(100.000099995)),
+    ] {
+        let mut input = schedule.clone();
+        if field == "amount" {
+            input.contributions[0].amount = amount;
+        } else {
+            input.contributions[0].purchase_budget = amount;
+        }
+        assert_input_error(&market, &input, &format!("contribution \"c1\": {field}"));
+    }
+    let defaults = ReplaySettings::default();
+    for (field, settings) in [
+        (
+            "fee_rate",
+            ReplaySettings {
+                fee_rate: dec!(0.010000001),
+                ..defaults
+            },
+        ),
+        (
+            "drawdown_threshold",
+            ReplaySettings {
+                drawdown_threshold: dec!(0.100000001),
+                ..defaults
+            },
+        ),
+    ] {
+        let error = replay(&market, &schedule, settings).unwrap_err();
+        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(error.to_string().contains(field), "{error}");
+        assert!(error.to_string().contains("8 decimal"), "{error}");
+    }
+}
+
+#[test]
+fn json_rejects_subnanosecond_times_that_change_replay_order() {
+    let (market, mut schedule) = json_inputs();
+    schedule["contributions"][0]["amount"] = json!("100");
+    schedule["contributions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "c2", "time": "2026-01-02T00:00:00.0000000001Z",
+            "amount": "1", "purchase_budget": "1"
+        }));
+    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
+    assert!(error.to_string().contains("fractional-second"), "{error}");
+
+    for (index, field) in [(0, "close_time"), (1, "open_time")] {
+        let mut input = market.clone();
+        input["candles"][index][field] = json!("2026-01-02T00:00:00.0000000001Z");
+        let error = serde_json::from_value::<CandleFile>(input).unwrap_err();
+        assert!(error.to_string().contains("fractional-second"), "{error}");
+    }
+}
+
+#[test]
+fn json_precision_errors_name_the_record_and_field_even_beyond_decimal_storage() {
+    let (mut market, mut schedule) = json_inputs();
+    market["candles"][2]["close"] = json!("12000.000000000000000000000000000000000000001");
+    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("candle 2: close must have at most 8 decimal places")
+    );
+    schedule["contributions"][0]["amount"] = json!("110.000000000000000000000000000000000000001");
+    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("contribution \"c1\": amount must have at most 8 decimal places")
+    );
+}
+
+#[test]
+fn trailing_zeroes_do_not_lose_input_precision() {
+    let (mut market, mut schedule) = json_inputs();
+    market["candles"][0]["open_time"] = json!("2026-01-01T00:00:00.000000001000Z");
+    market["candles"][0]["close"] = json!("10000.0000000000");
+    schedule["contributions"][0]["amount"] = json!("110.000000000000000000000000000000000000000");
+    schedule["contributions"][0]["purchase_budget"] = json!("100.0000000000");
+    let market = serde_json::from_value::<CandleFile>(market).unwrap();
+    let schedule = serde_json::from_value::<ContributionFile>(schedule).unwrap();
+    assert_eq!(
+        market.candles[0].open_time,
+        time("2026-01-01T00:00:00.000000001Z")
+    );
+    let result = replay(
+        &market,
+        &schedule,
+        ReplaySettings {
+            fee_rate: dec!(0.0100000000),
+            drawdown_threshold: dec!(0.1000000000),
+        },
+    )
+    .unwrap();
+    let json = serde_json::to_value(result).unwrap();
+    assert_eq!(json["events"][0]["amount"], "110.00000000");
+    assert_eq!(json["events"][0]["purchase_budget"], "100.00000000");
+    assert_eq!(json["portfolios"][0]["summary"]["equity"], "129.00000000");
+}
+
+#[test]
+fn long_decimal_padding_does_not_overflow_the_parser() {
+    let (mut market, _) = json_inputs();
+    let padding = "0".repeat(100_000);
+    market["candles"][0]["open"] = json!(format!("{padding}10000.{padding}"));
+    let market = serde_json::from_value::<CandleFile>(market).unwrap();
+    assert_eq!(market.candles[0].open, dec!(10000));
+}
+
+#[test]
+fn json_rejects_unknown_fields_in_all_four_input_objects() {
+    let (market, schedule) = json_inputs();
+    let mut file = market.clone();
+    file["typo"] = json!(true);
+    let mut nested = market;
+    nested["candles"][0]["typo"] = json!(true);
+    for input in [file, nested] {
+        let error = serde_json::from_value::<CandleFile>(input).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `typo`"),
+            "{error}"
+        );
+    }
+    let mut file = schedule.clone();
+    file["typo"] = json!(true);
+    let mut nested = schedule;
+    nested["contributions"][0]["typo"] = json!(true);
+    for input in [file, nested] {
+        let error = serde_json::from_value::<ContributionFile>(input).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `typo`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn large_deposit_serializes_all_digits_and_eight_places() {
+    let (mut market, mut schedule) = walkthrough();
+    market.candles.truncate(1);
+    schedule.contributions[0].amount = dec!(100000000000000000000000);
+    let json: Value =
+        serde_json::from_str(&serde_json::to_string(&run(&market, &schedule)).unwrap()).unwrap();
+    let expected = "100000000000000000000000.00000000";
+    assert_eq!(json["events"][0]["amount"], expected);
+    assert_eq!(json["events"][1]["balance_after"], expected);
+    assert_eq!(json["portfolios"][0]["summary"]["cash"], expected);
+}
+
+#[test]
+fn a_large_ledger_balance_that_would_lose_a_tick_returns_an_arithmetic_error() {
+    let (mut market, mut schedule) = walkthrough();
+    market.candles.truncate(1);
+    schedule.contributions[0].amount = dec!(100000000000000000000000);
+    schedule.contributions.push(Contribution {
+        id: "tick".into(),
+        amount: dec!(0.00000001),
+        purchase_budget: dec!(0.00000001),
+        ..schedule.contributions[0].clone()
+    });
+    let error = replay(&market, &schedule, ReplaySettings::default()).unwrap_err();
+    assert!(matches!(error, ReplayError::Arithmetic(_)));
+    assert!(
+        error.to_string().contains("summing ledger postings"),
+        "{error}"
+    );
+}
+
+#[test]
+fn displayed_drawdown_agrees_with_the_decision_at_the_threshold() {
+    for (close, amount, action) in [
+        (dec!(90000.0001), "0.09999999", DecisionAction::Wait),
+        (dec!(90000), "0.10000000", DecisionAction::Buy),
+        (dec!(89999.9999), "0.10000000", DecisionAction::Buy),
+    ] {
+        let (mut market, schedule) = walkthrough();
+        market.candles[0].close = dec!(100000);
+        market.candles[1].close = close;
+        let result = run(&market, &schedule);
+        let decision = decisions(&result, StrategyId::Drawdown)[1];
+        assert!(
+            matches!(decision.kind, EventKind::Decision { action: actual, .. } if actual == action)
+        );
+        assert_eq!(serde_json::to_value(decision).unwrap()["drawdown"], amount);
+    }
+}
+
+#[test]
+fn rejected_purchases_show_the_attempted_quantity_cost_and_fee() {
+    let (market, mut schedule) = walkthrough();
+    schedule.contributions[0].amount = dec!(100);
+    let result = run(&market, &schedule);
+    for (portfolio, [_, quantity, cost, fee]) in [
+        (StrategyId::Scheduled, AT_B_OPEN),
+        (StrategyId::Drawdown, AT_C_OPEN),
+    ] {
+        let rejections = matching_events(&result, portfolio, |kind| {
+            matches!(kind, EventKind::PurchaseRejected { .. })
+        });
+        let json = serde_json::to_value(rejections[0]).unwrap();
+        for (field, value) in [
+            ("quantity", quantity),
+            ("purchase_cost", cost),
+            ("fee", fee),
+        ] {
+            assert_eq!(json[field], format!("{value:.8}"));
+        }
+    }
+    let (mut market, schedule) = walkthrough();
+    market.candles[1].open = dec!(10000000001);
+    let result = run(&market, &schedule);
+    let rejections = matching_events(&result, StrategyId::Scheduled, |kind| {
+        matches!(kind, EventKind::PurchaseRejected { .. })
+    });
+    let json = serde_json::to_value(rejections[0]).unwrap();
+    for field in ["quantity", "purchase_cost", "fee", "required"] {
+        assert_eq!(json[field], "0.00000000");
+    }
+}
+
+#[test]
+fn scheduled_description_distinguishes_the_signal_and_fill_times() {
+    let (market, schedule) = walkthrough();
+    let result = run(&market, &schedule);
+    let description = result.portfolios[0].description;
+    assert!(description.contains("Request a buy at the first eligible candle close"));
+    assert!(description.contains("next open"));
 }
 
 #[test]
