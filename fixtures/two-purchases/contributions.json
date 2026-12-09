@@ -1,6 +1,5 @@
 {
-  "label": "Two 110 USDT contributions with 100 USDT purchase budgets",
-  "source": "synthetic",
+  "label": "Staggered purchases: two 110 USDT contributions 36 hours apart with 100 USDT budgets",
   "currency": "USDT",
   "contributions": [
     {"id": "c2", "time": "2026-01-02T12:00:00Z", "amount": "110", "purchase_budget": "100"},

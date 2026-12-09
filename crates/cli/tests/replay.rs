@@ -4,6 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde_json::{Value, json};
 use trellis_replay::ReplaySettings;
 
@@ -129,15 +130,15 @@ fn assert_buy(trace: &Value, purchase: &Value, portfolio: &str, candle: &str, si
     assert_candle(trace, decision, "close", candle, signal);
 }
 
-fn assert_fill<'a>(
-    trace: &'a Value,
+fn assert_fill(
+    trace: &Value,
     purchase: &Value,
     candle: &str,
     price: &str,
     quantity: &str,
     cost: &str,
     fee_amount: &str,
-) -> &'a Value {
+) {
     assert_eq!(purchase["outcome"], "filled");
     let fill = event(trace, &purchase["fill_id"]);
     fields(
@@ -151,21 +152,34 @@ fn assert_fill<'a>(
     );
     assert_purchase_link(fill, purchase);
     assert_eq!(fill["decision_id"], purchase["decision_id"]);
-    assert_eq!(
-        fill["portfolio"],
-        event(trace, &fill["decision_id"])["portfolio"]
-    );
     assert_candle(trace, fill, "open", candle, price);
 
-    let fee = event(trace, &fill["fee_id"]);
+    let fee = assert_fill_links(trace, fill);
+    assert_eq!(fee["amount"], fee_amount);
+}
+
+fn assert_fill_links<'a>(trace: &'a Value, fill: &Value) -> &'a Value {
+    let portfolio = fill["portfolio"].as_str().unwrap();
+    let decision = event(trace, &fill["decision_id"]);
     fields(
-        fee,
+        decision,
         &[
-            ("kind", "fee"),
-            ("currency", "USDT"),
-            ("amount", fee_amount),
+            ("kind", "decision"),
+            ("portfolio", portfolio),
+            ("action", "buy"),
         ],
     );
+    assert_purchase_link(decision, fill);
+    let credit = event(trace, &decision["contribution_event_id"]);
+    fields(
+        credit,
+        &[("kind", "contribution_credited"), ("portfolio", portfolio)],
+    );
+    assert_eq!(credit["planned_purchase_id"], fill["planned_purchase_id"]);
+    assert_eq!(credit["contribution_id"], fill["contribution_id"]);
+
+    let fee = event(trace, &fill["fee_id"]);
+    fields(fee, &[("kind", "fee"), ("currency", "USDT")]);
     assert_eq!(fee["fill_id"], fill["id"]);
     assert_eq!(fee["portfolio"], fill["portfolio"]);
     assert_eq!(fee["time"], fill["time"]);
@@ -176,6 +190,9 @@ fn assert_fill<'a>(
         panic!("fill must link to three postings: {fill}");
     };
     assert_eq!(*fee_posting, fee["posting_id"]);
+    let cost = fill["purchase_cost"].as_str().unwrap();
+    let quantity = fill["quantity"].as_str().unwrap();
+    let fee_amount = fee["amount"].as_str().unwrap();
     for (id, cause, cause_id, asset, amount) in [
         (
             cash_posting,
@@ -207,7 +224,7 @@ fn assert_fill<'a>(
         assert_eq!(posting["portfolio"], fill["portfolio"]);
         assert_eq!(posting["time"], fill["time"]);
     }
-    fill
+    fee
 }
 
 fn assert_no_trade(trace: &Value, portfolio: &str) {
@@ -460,7 +477,11 @@ fn future_price_change_preserves_every_event_before_c_open() {
     assert_eq!(scheduled["equity"], "129.00000000");
 }
 
-fn assert_two_purchases<'a>(trace: &'a Value, portfolio: &str) -> (&'a Value, &'a [Value]) {
+fn assert_two_purchases<'a>(
+    trace: &'a Value,
+    portfolio: &str,
+    expected_order: [&str; 2],
+) -> (&'a Value, &'a [Value]) {
     let summary = summary(trace, portfolio);
     let planned = purchases(summary);
     assert_eq!(planned.len(), 2);
@@ -470,8 +491,8 @@ fn assert_two_purchases<'a>(trace: &'a Value, portfolio: &str) -> (&'a Value, &'
     let first = fills.next().unwrap();
     let second = fills.next().unwrap();
     assert!(fills.next().is_none());
-    assert_eq!(first["contribution_id"], "c1");
-    assert_eq!(second["contribution_id"], "c2");
+    assert_eq!(first["contribution_id"], expected_order[0]);
+    assert_eq!(second["contribution_id"], expected_order[1]);
     assert_ne!(first["fee_id"], second["fee_id"]);
     assert_ne!(first["planned_purchase_id"], second["planned_purchase_id"]);
     for purchase in planned {
@@ -489,8 +510,8 @@ fn assert_two_purchases<'a>(trace: &'a Value, portfolio: &str) -> (&'a Value, &'
     (summary, planned)
 }
 
-fn assert_two_drawdown_fills(trace: &Value) {
-    let (drawdown, planned) = assert_two_purchases(trace, DRAWDOWN);
+fn assert_two_drawdown_fills(trace: &Value, expected_order: [&str; 2]) {
+    let (drawdown, planned) = assert_two_purchases(trace, DRAWDOWN, expected_order);
     for purchase in planned {
         assert_buy(trace, purchase, DRAWDOWN, "B", "9000");
         assert_fill(
@@ -508,10 +529,28 @@ fn assert_two_drawdown_fills(trace: &Value) {
 }
 
 #[test]
-fn same_time_purchases_fill_in_input_schedule_order() {
+fn same_time_purchases_follow_input_schedule_order_through_each_phase() {
     let trace = replay("two-purchases-same-time");
-    assert_two_drawdown_fills(&trace);
-    let (scheduled, planned) = assert_two_purchases(&trace, SCHEDULED);
+    let input_order = ["c2", "c1"];
+    for (portfolio, decision_order) in [
+        (SCHEDULED, input_order.as_slice()),
+        (DRAWDOWN, ["c2", "c1", "c2", "c1"].as_slice()),
+    ] {
+        for (kind, expected_order) in [
+            ("contribution_credited", input_order.as_slice()),
+            ("decision", decision_order),
+        ] {
+            let contribution_ids: Vec<_> = events(&trace)
+                .iter()
+                .filter(|event| event["portfolio"] == portfolio && event["kind"] == kind)
+                .map(|event| event["contribution_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(contribution_ids, expected_order, "{portfolio} {kind}");
+        }
+    }
+
+    assert_two_drawdown_fills(&trace, input_order);
+    let (scheduled, planned) = assert_two_purchases(&trace, SCHEDULED, input_order);
     for purchase in planned {
         assert_buy(&trace, purchase, SCHEDULED, "A", "10000");
         assert_fill(
@@ -531,8 +570,9 @@ fn same_time_purchases_fill_in_input_schedule_order() {
 #[test]
 fn staggered_purchases_fill_in_credit_order_at_the_first_eligible_open() {
     let trace = replay("two-purchases");
-    assert_two_drawdown_fills(&trace);
-    let (scheduled, planned) = assert_two_purchases(&trace, SCHEDULED);
+    let credit_order = ["c1", "c2"];
+    assert_two_drawdown_fills(&trace, credit_order);
+    let (scheduled, planned) = assert_two_purchases(&trace, SCHEDULED, credit_order);
     assert_buy(&trace, &planned[0], SCHEDULED, "A", "10000");
     assert_fill(
         &trace,
@@ -555,6 +595,63 @@ fn staggered_purchases_fill_in_credit_order_at_the_first_eligible_open() {
     );
     assert_mark(scheduled, "18.00004848", "0.02086956", "268.43476848");
     assert_eq!(scheduled["total_fees"], "1.99999952");
+}
+
+#[test]
+fn json_postings_independently_reconcile_every_scenario() {
+    fn decimal(record: &Value, key: &str) -> Decimal {
+        Decimal::from_str_exact(record[key].as_str().unwrap()).unwrap()
+    }
+
+    for scenario in [
+        "walkthrough",
+        "above-trigger",
+        "final-close-buy",
+        "insufficient-funds",
+        "future-price-change",
+        "two-purchases",
+        "two-purchases-same-time",
+    ] {
+        let trace = replay(scenario);
+        for portfolio in [SCHEDULED, DRAWDOWN] {
+            let mut cash = Decimal::ZERO;
+            let mut btc = Decimal::ZERO;
+            for posting in events(&trace)
+                .iter()
+                .filter(|event| event["portfolio"] == portfolio && event["kind"] == "posting")
+            {
+                let amount = decimal(posting, "amount");
+                match posting["asset"].as_str() {
+                    Some("USDT") => cash += amount,
+                    Some("BTC") => btc += amount,
+                    asset => panic!("{scenario} {portfolio}: unexpected posting asset {asset:?}"),
+                }
+            }
+
+            let summary = summary(&trace, portfolio);
+            let btc_value = (btc * decimal(summary, "final_close_price"))
+                .round_dp_with_strategy(8, RoundingStrategy::MidpointAwayFromZero);
+            for (key, expected) in [
+                ("cash", cash),
+                ("btc", btc),
+                ("btc_value", btc_value),
+                ("equity", cash + btc_value),
+            ] {
+                assert_eq!(
+                    decimal(summary, key),
+                    expected,
+                    "{scenario} {portfolio} {key}"
+                );
+            }
+        }
+
+        for fill in events(&trace)
+            .iter()
+            .filter(|event| event["kind"] == "fill")
+        {
+            assert_fill_links(&trace, fill);
+        }
+    }
 }
 
 #[test]
@@ -636,6 +733,13 @@ fn assert_error(market: &TempMarket, message: &str) {
 #[test]
 fn missing_file_reports_its_path() {
     assert_error(&TempMarket::new("missing"), "reading");
+}
+
+#[test]
+fn malformed_json_reports_its_path() {
+    let market = TempMarket::new("malformed");
+    fs::write(&market.0, br#"{"label": }"#).unwrap();
+    assert_error(&market, "expected value");
 }
 
 #[test]
