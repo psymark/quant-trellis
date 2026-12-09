@@ -34,10 +34,8 @@ pub struct Candle {
 #[serde(deny_unknown_fields)]
 struct CandleInput {
     label: Option<String>,
-    #[serde(deserialize_with = "read_timestamp")]
-    open_time: DateTime<Utc>,
-    #[serde(deserialize_with = "read_timestamp")]
-    close_time: DateTime<Utc>,
+    open_time: String,
+    close_time: String,
     open: String,
     close: String,
 }
@@ -51,8 +49,8 @@ impl CandleInput {
         };
         Ok(Candle {
             label: self.label,
-            open_time: self.open_time,
-            close_time: self.close_time,
+            open_time: read_timestamp(&self.open_time, &subject, "open_time")?,
+            close_time: read_timestamp(&self.close_time, &subject, "close_time")?,
             open: read_decimal(&self.open, &subject, "open")?,
             close: read_decimal(&self.close, &subject, "close")?,
         })

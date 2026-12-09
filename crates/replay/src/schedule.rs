@@ -38,8 +38,7 @@ pub struct Contribution {
 #[serde(deny_unknown_fields)]
 struct ContributionInput {
     id: String,
-    #[serde(deserialize_with = "read_timestamp")]
-    time: DateTime<Utc>,
+    time: String,
     amount: String,
     purchase_budget: String,
 }
@@ -51,7 +50,7 @@ impl TryFrom<ContributionInput> for Contribution {
         let subject = format!("contribution {:?}", input.id);
         Ok(Self {
             id: input.id,
-            time: input.time,
+            time: read_timestamp(&input.time, &subject, "time")?,
             amount: read_decimal(&input.amount, &subject, "amount")?,
             purchase_budget: read_decimal(&input.purchase_budget, &subject, "purchase_budget")?,
         })
