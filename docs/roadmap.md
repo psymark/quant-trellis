@@ -4,7 +4,7 @@ Local research should run without exchange keys, a paid service, or an LLM.
 
 ## Next implementation task
 
-Run one offline BTC spot purchase from labeled synthetic inputs. The trace should show the contribution, strategy decision, fill, fee, balances, and final valuation. In the reference case, contribute 110 USDT, spend 100 USDT on BTC at 10,000 USDT/BTC, and pay a 1 USDT fee. The resulting balances are 0.01 BTC and 9 USDT. Mark BTC at 12,000 USDT/BTC for total equity of 129 USDT.
+Compare a scheduled BTC purchase and a purchase deferred until a 10% drawdown on the same synthetic candles. The owner's accounting checkpoint is 0.01 BTC and 9 USDT, worth 129 USDT at the final mark. A human can follow both decisions in the CLI, and an agent can explain the first wait and reconcile the later fill from JSON. [Walkthrough spec and acceptance cases](specs/offline-btc-replay.md)
 
 ## Product milestones
 
