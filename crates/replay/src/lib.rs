@@ -22,6 +22,7 @@ mod result;
 mod schedule;
 mod strategy;
 
+pub use arithmetic::format_eight_places;
 pub use market::{Candle, CandleFile};
 pub use replay::{ReplayError, ReplaySettings, replay};
 pub use result::{
