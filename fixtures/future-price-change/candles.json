@@ -1,5 +1,5 @@
 {
-  "label": "Synthetic walkthrough: three daily BTC/USDT candles",
+  "label": "Future price change: candle C opens at 9400 USDT/BTC",
   "source": "synthetic",
   "instrument": "BTC/USDT",
   "candles": [

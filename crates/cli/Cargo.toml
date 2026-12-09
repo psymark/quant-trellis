@@ -12,3 +12,6 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 trellis-replay = { path = "../replay" }
+
+[dev-dependencies]
+rust_decimal.workspace = true

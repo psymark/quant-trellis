@@ -1,6 +1,5 @@
 {
-  "label": "One 110 USDT contribution with a 100 USDT purchase budget",
-  "source": "synthetic",
+  "label": "Above trigger: one 110 USDT contribution with a 100 USDT purchase budget",
   "currency": "USDT",
   "contributions": [
     {"id": "c1", "time": "2026-01-01T00:00:00Z", "amount": "110", "purchase_budget": "100"}
