@@ -905,7 +905,7 @@ fn accepts_decimal_trailing_zeros() {
 }
 
 #[test]
-fn large_contribution_in_one_candle_never_panics() {
+fn large_contribution_in_one_candle_reports_exact_cash() {
     let market = TempInput::with_change("one-candle", InputFile::Candles, |input| {
         input["candles"].as_array_mut().unwrap().truncate(1);
     });
@@ -914,40 +914,46 @@ fn large_contribution_in_one_candle_never_panics() {
             input["contributions"][0]["amount"] = json!("100000000000000000000000");
         });
     let expected = "100000000000000000000000.00000000";
-    for format in ["text", "json"] {
-        let output = run(&market.path, &contributions.path, Some(format));
-        match output.status.code() {
-            Some(0) => {
-                let bytes = stdout(output);
-                if format == "json" {
-                    let trace: Value = serde_json::from_slice(&bytes).unwrap();
-                    for portfolio in [SCHEDULED, DRAWDOWN] {
-                        assert_eq!(summary(&trace, portfolio)["cash"], expected);
-                    }
-                } else {
-                    let text = String::from_utf8(bytes).unwrap();
-                    for portfolio in [SCHEDULED, DRAWDOWN] {
-                        assert!(
-                            text.contains(&format!("[{portfolio}] {expected} USDT cash")),
-                            "{text}"
-                        );
-                    }
-                }
-            }
-            Some(1) => {
-                let stderr = String::from_utf8(output.stderr).unwrap();
-                assert!(output.stdout.is_empty());
-                assert!(
-                    stderr.contains("decimal arithmetic failed while"),
-                    "{stderr}"
-                );
-                assert!(!stderr.contains("panicked"), "{stderr}");
-            }
-            code => panic!(
-                "{format} exited {code:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        }
+    let run_format = |format| stdout(run(&market.path, &contributions.path, Some(format)));
+    let trace: Value = serde_json::from_slice(&run_format("json")).unwrap();
+    let text = String::from_utf8(run_format("text")).unwrap();
+    for portfolio in [SCHEDULED, DRAWDOWN] {
+        assert_eq!(summary(&trace, portfolio)["cash"], expected);
+        assert!(
+            text.contains(&format!("[{portfolio}] {expected} USDT cash")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn fully_invested_portfolios_report_exact_equity_at_a_large_final_close() {
+    // Both 100 USDT budgets buy 1 BTC at their respective next opens.
+    // The extra 1 USDT per portfolio goes to the fee.
+    let final_close = "100000000000000000000.00000001";
+    let market = TempInput::with_change("large-final-close", InputFile::Candles, |input| {
+        input["candles"][0]["close"] = json!("200");
+        input["candles"][1]["open"] = json!("100");
+        input["candles"][1]["close"] = json!("100");
+        input["candles"][2]["open"] = json!("100");
+        input["candles"][2]["close"] = json!(final_close);
+    });
+    let contributions =
+        TempInput::with_change("fully-invested", InputFile::Contributions, |input| {
+            input["contributions"][0]["amount"] = json!("101");
+        });
+    let run_format = |format| stdout(run(&market.path, &contributions.path, Some(format)));
+    let trace: Value = serde_json::from_slice(&run_format("json")).unwrap();
+    let text = String::from_utf8(run_format("text")).unwrap();
+    for portfolio in [SCHEDULED, DRAWDOWN] {
+        let summary = summary(&trace, portfolio);
+        assert_eq!(purchases(summary)[0]["outcome"], "filled");
+        assert_eq!(summary["final_close_price"], final_close);
+        assert_mark(summary, "0.00000000", "1.00000000", final_close);
+        let expected = format!(
+            "  [{portfolio}] 0.00000000 USDT cash + 1.00000000 BTC x {final_close} USDT/BTC = {final_close} USDT equity"
+        );
+        assert!(text.lines().any(|line| line == expected), "{text}");
     }
 }
 
