@@ -5,6 +5,9 @@
 //! fills. Within a phase, process the scheduled portfolio before the drawdown
 //! portfolio, and process purchases in contribution credit order.
 //!
+//! Strategies observe every completed close. They calculate a decision only
+//! when a planned purchase is eligible at that close.
+//!
 //! A buy uses the next candle's open. Size it by dividing the planned purchase
 //! budget by that open price and rounding down to eight BTC places. Credit
 //! validated contributions at their exact amounts. Round purchase cost, fee,
