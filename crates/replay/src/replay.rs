@@ -10,7 +10,7 @@ use rust_decimal::Decimal;
 
 use crate::{
     Candle, CandleFile, Contribution, ContributionFile,
-    arithmetic::{POSTING_PLACES, add_postings, round_usdt, round_usdt_product},
+    arithmetic::{POSTING_PLACES, add_postings, has_posting_precision, round_usdt},
     execution::{FillAttempt, attempt_fill},
     ledger::Ledger,
     result::{
@@ -63,6 +63,16 @@ pub fn replay(
 ) -> Result<ReplayResult, ReplayError> {
     let final_candle = market.validate()?;
     let contributions = schedule.credit_order(final_candle.close_time)?;
+    for (field, value) in [
+        ("fee_rate", settings.fee_rate),
+        ("drawdown_threshold", settings.drawdown_threshold),
+    ] {
+        if !has_posting_precision(value) {
+            return Err(ReplayError::InvalidInput(format!(
+                "{field} must have at most 8 decimal places"
+            )));
+        }
+    }
     if settings.fee_rate < Decimal::ZERO {
         return Err(ReplayError::InvalidInput(
             "fee_rate must be non-negative".into(),
@@ -135,6 +145,10 @@ pub fn replay(
             usdt_decimal_places: POSTING_PLACES,
             usdt_rounding: "half up",
             fill_timing: "next candle open",
+            sizing: "floor(purchase_budget / open) to 8 BTC places",
+            fee_basis: "fee_rate x rounded purchase_cost",
+            drawdown_peak: "highest close since replay start, including the current close",
+            valuation_price: "final candle close",
         },
         portfolios: [
             scheduled.into_result(final_candle)?,
@@ -186,7 +200,7 @@ impl Portfolio {
         let id = self.strategy.id();
         let time = contribution.time;
         let [credit_id, posting_id] = trace.next_ids();
-        let amount = round_usdt(contribution.amount);
+        let amount = contribution.amount;
         let posting =
             self.ledger
                 .post(Asset::Usdt, amount, PostingCause::Contribution(credit_id))?;
@@ -331,7 +345,11 @@ impl Portfolio {
                         fill_id,
                     }
                 }
-                FillAttempt::Rejected { reason, required } => {
+                FillAttempt::Rejected {
+                    reason,
+                    trade,
+                    required,
+                } => {
                     let rejection_id = trace.portfolio(
                         time,
                         id,
@@ -340,6 +358,9 @@ impl Portfolio {
                             decision_id,
                             candle_opened_id: open_id,
                             reason,
+                            quantity: trade.quantity,
+                            purchase_cost: trade.cost,
+                            fee: trade.fee,
                             required,
                             available,
                         },
@@ -357,7 +378,7 @@ impl Portfolio {
 
     fn into_result(self, final_candle: &Candle) -> Result<PortfolioResult, ReplayError> {
         let strategy = self.strategy.id();
-        let btc_value = round_usdt_product(self.ledger.btc, final_candle.close)
+        let btc_value = round_usdt(self.ledger.btc, final_candle.close)
             .ok_or(ReplayError::Arithmetic("valuing BTC at the final close"))?;
         let equity = add_postings(self.ledger.cash, btc_value)
             .ok_or(ReplayError::Arithmetic("calculating final equity"))?;
