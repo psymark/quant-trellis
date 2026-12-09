@@ -1,0 +1,8 @@
+{
+  "label": "One 100 USDT contribution with a 100 USDT purchase budget",
+  "source": "synthetic",
+  "currency": "USDT",
+  "contributions": [
+    {"id": "c1", "time": "2026-01-01T00:00:00Z", "amount": "100", "purchase_budget": "100"}
+  ]
+}
