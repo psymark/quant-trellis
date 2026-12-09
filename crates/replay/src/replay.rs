@@ -238,11 +238,18 @@ impl Portfolio {
     ) -> Result<(), ReplayError> {
         let id = self.strategy.id();
         let time = candle.close_time;
-        let decision = self.strategy.observe_close(candle)?;
-        for purchase in &mut self.purchases {
-            if !matches!(purchase.state, PurchaseState::Waiting(_)) {
-                continue;
-            }
+        self.strategy.observe_close(candle);
+        let mut eligible = self
+            .purchases
+            .iter_mut()
+            .filter(|purchase| matches!(purchase.state, PurchaseState::Waiting(_)))
+            .peekable();
+        if eligible.peek().is_none() {
+            return Ok(());
+        }
+
+        let decision = self.strategy.decide(candle)?;
+        for purchase in eligible {
             let decision_id = trace.portfolio(
                 time,
                 id,
