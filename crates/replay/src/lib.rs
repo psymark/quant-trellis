@@ -6,13 +6,15 @@
 //! portfolio, and process purchases in contribution credit order.
 //!
 //! A buy uses the next candle's open. Size it by dividing the planned purchase
-//! budget by that open price and rounding down to eight BTC places. Round USDT
-//! postings and the final BTC valuation half up to eight places. Charge a
-//! separate USDT fee on the rounded purchase cost (1% by default) and require
-//! enough cash for both before making a fill. The unspent budget stays in cash.
+//! budget by that open price and rounding down to eight BTC places. Credit
+//! validated contributions at their exact amounts. Round purchase cost, fee,
+//! and the final BTC valuation half up to eight USDT places. Charge the fee
+//! on the rounded purchase cost (1% by default) and require enough cash for
+//! both before making a fill. The unspent budget stays in cash.
 
 mod arithmetic;
 mod execution;
+mod input;
 mod ledger;
 mod market;
 mod replay;
