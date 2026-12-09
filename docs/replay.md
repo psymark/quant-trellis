@@ -4,12 +4,19 @@ The replay compares two independent simulated BTC/USDT portfolios using the same
 
 ## Replay rules
 
-- At a shared timestamp, credit contributions first, then process the completed candle's close and its decisions, then process the next candle's open and its fill attempts. Each phase visits the scheduled portfolio before the drawdown portfolio and handles purchases in contribution credit order. Contributions with the same time follow their input order.
-- Each contribution creates one planned purchase. The strategy sees completed candles and requests a buy at a close. The engine attempts that buy at the next candle's open using the open price, even if the close and open share a timestamp.
+- At a shared timestamp, credit contributions at their exact amounts first, then process the completed candle's close and its decisions, then process the next candle's open and its fill attempts. Each phase visits the scheduled portfolio before the drawdown portfolio and handles purchases in contribution credit order. Contributions with the same time follow their input order.
+- Each contribution creates one planned purchase per portfolio. The drawdown rule computes the trigger price exactly as the peak multiplied by one minus the threshold. It requests a buy when the close is at or below that price. The displayed drawdown is the fraction lost from the peak, rounded down to eight decimal places. It is at or above the threshold exactly when the rule requests a buy.
+- The engine attempts a requested buy at the next candle's open using the open price, even if the close and open share a timestamp.
 - Divide the purchase budget by the open price and round the BTC quantity down to eight decimal places. Multiply that quantity by the open price for the cost. Round the cost half up to eight USDT decimal places, then apply the separate 1% USDT fee to the rounded cost and round the fee the same way.
-- Cash is pooled within each portfolio. A budget only sizes its own purchase. Each fill attempt checks the portfolio's entire available cash balance against cost plus fee. An earlier fill can pay its cost or fee with cash from another contribution. A fill debits cost and fee and credits BTC. Insufficient cash or a quantity that rounds to zero ends that purchase with a final rejection and leaves both balances intact.
+- Cash is pooled within each portfolio. A budget only sizes its own purchase. Each fill attempt checks the portfolio's entire available cash balance against cost plus fee. An earlier fill can pay its cost or fee with cash from another contribution. A fill debits cost and fee and credits BTC. Insufficient cash or a quantity that rounds to zero ends that purchase with a final rejection. The rejection reports the attempted quantity, cost, fee, total required, and available cash. It makes no postings and charges no fee.
 - A buy request at the final close is unfilled at end of replay. It makes no postings and incurs no fee. A purchase that is still waiting at the end makes no postings of its own.
 - Sum the ledger postings to get cash and BTC balances. Multiply BTC by the final close and round the value half up to eight USDT decimal places. Add cash to get final equity.
+
+## Limits
+
+Use JSON strings for amounts, purchase budgets, and prices. The replay rejects JSON numbers for those fields, unknown fields anywhere in the input, nonzero digits beyond eight decimal places, and nonzero fractional-second digits beyond the ninth in RFC 3339 timestamps. Trailing zeros are accepted.
+
+The practical ceiling for USDT amounts at full eight-place precision is about 7.9 × 10^20 USDT. Larger amounts can fit when they need fewer decimal places. If a calculation cannot preserve the required precision, the replay stops with an error naming the step.
 
 ## Walkthrough output
 
@@ -18,6 +25,15 @@ Selected lines from the text output show the decisions, fills, and final valuati
 ```text
 Candles: Synthetic walkthrough: three daily BTC/USDT candles (synthetic)
 Contributions: Walkthrough: one 110 USDT contribution with a 100 USDT purchase budget
+Fee rate 0.01 (USDT) | drawdown threshold 0.10 | fills at next candle open
+Rounding: BTC down to 8 places, USDT half up to 8 places
+Sizing: floor(purchase_budget / open) to 8 BTC places
+Fee basis: fee_rate x rounded purchase_cost
+Drawdown peak: highest close since replay start, including the current close
+Valuation price: final candle close
+
+  #1  [scheduled] Contribution c1: 110.00000000 USDT | purchase-1 budget 100.00000000 USDT | posting #2
+  #3  [drawdown] Contribution c1: 110.00000000 USDT | purchase-3 budget 100.00000000 USDT | posting #4
 
   #6  [market] Candle A close 10000
   #7  [scheduled] buy purchase-1 (c1 #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
@@ -40,12 +56,17 @@ Final valuation
 
 ## Read the JSON
 
+The `settings` object includes `sizing` (budget divided by the open, rounded down), `fee_basis` (fee rate times the rounded purchase cost), `drawdown_peak` (highest close so far, including the current close), and `valuation_price` (final candle close). The text header shows the same settings. The scheduled strategy's `description` distinguishes the request at the first eligible close from the fill at the next open.
+
 Read `events` in `seq` order, index them by numeric `id`, and use `portfolio` to identify each strategy's events. The shared market events, `candle_opened` and `candle_closed`, have a null portfolio. The other kinds are `contribution_credited`, `decision`, `fill`, `fee`, `posting`, `purchase_rejected`, and `purchase_unfilled`. Financial values are strings that you can read with a decimal parser.
+
+The engine prefixes the credit event's numeric `id` with `purchase-` to get the `planned_purchase_id`. The same input contribution, `c1`, creates `purchase-1` from credit event 1 in the scheduled portfolio and `purchase-3` from credit event 3 in the drawdown portfolio.
 
 1. The first drawdown `decision` (event 8) has a `reason`, `observed_close`, `peak`, `drawdown`, `threshold`, and `trigger_price`. The later buy decision (event 16) has the same `planned_purchase_id`. Its `candle_closed_id` points to candle B's close.
 2. Find the `fill` whose `decision_id` equals the buy decision's `id`. Fill 18 points to candle C's open via `candle_opened_id`, fee 19 via `fee_id`, and the cost debit, BTC credit, and fee debit via `posting_ids` (20, 21, 22). The fee points back via `fill_id` and to its debit via `posting_id`.
 3. On the buy decision or fill, follow `contribution_event_id` to credit 3. Credit 3 carries the schedule's `contribution_id` (`c1`) and links to posting 4 via `posting_id`. Each posting records its source in `cause` and `cause_id` and its resulting balance in `balance_after`.
-4. For a rejected or unfilled buy, follow `decision_id` back from the outcome event. Each portfolio's `summary` lists `planned_purchases` and their outcomes, including purchases still waiting. To reconcile `equity`, sum posting `amount` by portfolio and `asset`, then use `final_close_price` to value BTC.
+4. For a rejected or unfilled buy, follow `decision_id` back from the outcome event. A rejection's `quantity`, `purchase_cost`, and `fee` describe the attempted trade. Compare `required` (cost plus fee) with `available` (cash at the open).
+5. Each portfolio's `summary` lists `planned_purchases` and their outcomes, including purchases still waiting. To reconcile `equity`, sum posting `amount` by portfolio and `asset`, then use `final_close_price` to value BTC.
 
 ## Scenario fixtures
 
@@ -56,21 +77,22 @@ Each directory supplies a candle file and a contribution file for the same CLI c
 | [walkthrough](../fixtures/walkthrough) | Scheduled requests a buy at A's close and fills at B's open. Drawdown waits at A, requests a buy at B's close exactly at the threshold, and fills at C's open. |
 | [above-trigger](../fixtures/above-trigger) | Drawdown waits through every close and finishes entirely in cash. |
 | [final-close-buy](../fixtures/final-close-buy) | Drawdown first requests a buy at the last close and finishes unfilled with no fee. |
-| [insufficient-funds](../fixtures/insufficient-funds) | Both buy attempts can cover cost alone. Cost plus fee exceeds available cash, so both are rejected. |
+| [insufficient-funds](../fixtures/insufficient-funds) | Each portfolio has 100 USDT. The text shows the attempted cost and fee, including 100.00000000 USDT cost and 1.00000000 USDT fee for scheduled. Both attempts exceed available cash once the fee is included. |
 | [future-price-change](../fixtures/future-price-change) | A higher C open leaves the trace through B's close intact and gives the drawdown fill less BTC. |
 | [two-purchases-same-time](../fixtures/two-purchases-same-time) | Both portfolios fill in input order, `c2` then `c1`. Each fill has its own fee and contribution link. |
 | [two-purchases](../fixtures/two-purchases) | Staggered contributions are credited by time, `c1` then `c2`. The scheduled purchases fill at different opens and the drawdown purchases fill together in credit order. |
 
 ## Reading path
 
-1. [crates/cli/src/main.rs](../crates/cli/src/main.rs) — `run` reads both files, calls the engine with default settings, and chooses the output format. In [crates/cli/src/text.rs](../crates/cli/src/text.rs), `render` uses the same values and event numbers as JSON for the events it prints. JSON carries every link field.
-2. [crates/replay/src/market.rs](../crates/replay/src/market.rs) — `CandleFile::validate` checks prices and candle order. In [crates/replay/src/schedule.rs](../crates/replay/src/schedule.rs), `ContributionFile::credit_order` validates the schedule and keeps input order for ties.
-3. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `replay` and `credit_through` interleave credits, opens, and closes across the two portfolios. Follow two candles that share a boundary.
-4. [crates/replay/src/strategy.rs](../crates/replay/src/strategy.rs) — `Scheduled` and `Drawdown` implement `Strategy::observe_close`. Notice where the running peak changes and how the exact threshold comparison determines whether to buy.
-5. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `Portfolio::decide_at_close` records a wait, requests a buy, or records a final-close buy as unfilled. `Portfolio::fill_at_open` resolves buy requests and records the outcome and its links.
-6. [crates/replay/src/execution.rs](../crates/replay/src/execution.rs) — `attempt_fill` sizes the trade and checks cash. In [crates/replay/src/arithmetic.rs](../crates/replay/src/arithmetic.rs), `round_usdt_product` applies half-up rounding to cost and fee.
-7. [crates/replay/src/ledger.rs](../crates/replay/src/ledger.rs) — `Ledger::post` applies each signed change and records the resulting balance. Back in [crates/replay/src/replay.rs](../crates/replay/src/replay.rs), `Portfolio::into_result` uses those balances at the final mark.
-8. [crates/replay/src/result.rs](../crates/replay/src/result.rs) — `EventKind` and `PurchaseLinks` define the event fields and how purchases connect to their contributions. Follow those links in [crates/cli/tests/replay.rs](../crates/cli/tests/replay.rs) with `walkthrough_reconciles_the_two_portfolios`.
+1. [crates/cli/src/main.rs](../crates/cli/src/main.rs) — `run` reads both files, calls the engine with default settings, and chooses the output format. In [crates/cli/src/text.rs](../crates/cli/src/text.rs), `render` takes a typed replay result and `render_event` matches every event variant. Text uses the same values and event numbers as JSON for the events it prints. JSON carries every link field.
+2. [crates/replay/src/input.rs](../crates/replay/src/input.rs) — `read_decimal` parses exact decimals. `read_timestamp` checks for excess precision before parsing the timestamp.
+3. [crates/replay/src/market.rs](../crates/replay/src/market.rs) — `CandleFile::validate` checks price precision and candle order. In [crates/replay/src/schedule.rs](../crates/replay/src/schedule.rs), `ContributionFile::credit_order` checks amounts and budgets and keeps input order for ties.
+4. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `replay` and `credit_through` interleave credits, opens, and closes across the two portfolios. Follow two candles that share a boundary.
+5. [crates/replay/src/strategy.rs](../crates/replay/src/strategy.rs) — `Scheduled` and `Drawdown` implement `Strategy::observe_close`. In [crates/replay/src/arithmetic.rs](../crates/replay/src/arithmetic.rs), `exact_product` computes the trigger without rounding, and `floor_drawdown` rounds the reported drawdown down.
+6. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `Portfolio::decide_at_close` records a wait, requests a buy, or records a final-close buy as unfilled. `Portfolio::fill_at_open` resolves buy requests and records the outcome and its links.
+7. [crates/replay/src/execution.rs](../crates/replay/src/execution.rs) — `attempt_fill` computes the attempted trade before checking cash. In [crates/replay/src/arithmetic.rs](../crates/replay/src/arithmetic.rs), `floor_btc_quantity` handles sizing and `round_usdt` applies half-up rounding to cost and fee. The public `format_eight_places` displays exact amounts and quantities in both output formats.
+8. [crates/replay/src/ledger.rs](../crates/replay/src/ledger.rs) — `Ledger::post` applies each signed change and records the resulting balance. Back in [crates/replay/src/replay.rs](../crates/replay/src/replay.rs), `Portfolio::into_result` uses those balances at the final mark.
+9. [crates/replay/src/result.rs](../crates/replay/src/result.rs) — `EventKind` and `PurchaseLinks` define the event fields and how purchases connect to their contributions. Follow those links in [crates/cli/tests/replay.rs](../crates/cli/tests/replay.rs) with `walkthrough_reconciles_the_two_portfolios`.
 
 ## Exercise
 
