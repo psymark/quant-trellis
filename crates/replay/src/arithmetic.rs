@@ -4,6 +4,10 @@ use rust_decimal::Decimal;
 use serde::{Serializer, ser};
 
 pub(crate) const POSTING_PLACES: u32 = 8;
+#[allow(
+    clippy::disallowed_methods,
+    reason = "evaluated at compile time, where overflow is a compile error"
+)]
 const UNITS_PER_WHOLE: i128 = 10_i128.pow(POSTING_PLACES);
 
 pub(crate) fn floor_btc_quantity(budget: Decimal, open: Decimal) -> Option<Decimal> {
@@ -25,19 +29,24 @@ fn quotient_in_posting_units(numerator: Decimal, denominator: Decimal) -> Option
     let dividend = numerator.mantissa();
     let divisor = denominator.mantissa();
     let mut units = dividend.checked_div(divisor)?;
-    let mut remainder = dividend % divisor;
-    let shift = (denominator.scale() + POSTING_PLACES) as i32 - numerator.scale() as i32;
+    let mut remainder = dividend.checked_rem(divisor)?;
+    let shift = i64::from(denominator.scale())
+        .checked_add(i64::from(POSTING_PLACES))?
+        .checked_sub(i64::from(numerator.scale()))?;
 
     if shift < 0 {
-        let factor = 10_i128.pow(shift.unsigned_abs());
-        return Some((units / factor, units % factor != 0 || remainder != 0));
+        let factor = 10_i128.checked_pow(u32::try_from(shift.unsigned_abs()).ok()?)?;
+        let has_remainder = units.checked_rem(factor)? != 0 || remainder != 0;
+        return Some((units.checked_div(factor)?, has_remainder));
     }
 
     // Long division appends only the digits needed at the requested scale.
     for _ in 0..shift {
-        remainder *= 10;
-        units = units.checked_mul(10)?.checked_add(remainder / divisor)?;
-        remainder %= divisor;
+        remainder = remainder.checked_mul(10)?;
+        units = units
+            .checked_mul(10)?
+            .checked_add(remainder.checked_div(divisor)?)?;
+        remainder = remainder.checked_rem(divisor)?;
     }
     Some((units, remainder != 0))
 }
@@ -45,7 +54,7 @@ fn quotient_in_posting_units(numerator: Decimal, denominator: Decimal) -> Option
 fn from_units(mut units: i128, mut places: u32) -> Option<Decimal> {
     while places > 0 && units % 10 == 0 {
         units /= 10;
-        places -= 1;
+        places = places.checked_sub(1)?;
     }
     Decimal::try_from_i128_with_scale(units, places).ok()
 }
@@ -62,20 +71,22 @@ pub(crate) fn add_postings(left: Decimal, right: Decimal) -> Option<Decimal> {
 fn posting_units(value: Decimal) -> Option<i128> {
     let coefficient = value.mantissa();
     if let Some(padding) = POSTING_PLACES.checked_sub(value.scale()) {
-        // A 96-bit coefficient scaled up by at most 10^8 fits in i128.
-        Some(coefficient * 10_i128.pow(padding))
+        coefficient.checked_mul(10_i128.checked_pow(padding)?)
     } else {
-        let divisor = 10_i128.pow(value.scale() - POSTING_PLACES);
-        (coefficient % divisor == 0).then_some(coefficient / divisor)
+        let divisor = 10_i128.checked_pow(value.scale().checked_sub(POSTING_PLACES)?)?;
+        if coefficient.checked_rem(divisor)? != 0 {
+            return None;
+        }
+        coefficient.checked_div(divisor)
     }
 }
 
 /// Multiply two non-negative decimals and round the exact product half up.
 pub(crate) fn round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
-    let mut product = DecimalProduct::new(left, right);
+    let mut product = DecimalProduct::new(left, right)?;
     let mut first_discarded = 0;
     while product.scale > POSTING_PLACES {
-        first_discarded = product.drop_last_digit();
+        first_discarded = product.drop_last_digit()?;
     }
     let units = product
         .coefficient()?
@@ -85,7 +96,7 @@ pub(crate) fn round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
 
 /// Multiply two non-negative decimals, removing only zero digits to fit.
 pub(crate) fn exact_product(left: Decimal, right: Decimal) -> Option<Decimal> {
-    let mut product = DecimalProduct::new(left, right);
+    let mut product = DecimalProduct::new(left, right)?;
     loop {
         if let Some(value) = product
             .coefficient()
@@ -93,7 +104,7 @@ pub(crate) fn exact_product(left: Decimal, right: Decimal) -> Option<Decimal> {
         {
             return Some(value);
         }
-        if product.scale == 0 || product.drop_last_digit() != 0 {
+        if product.scale == 0 || product.drop_last_digit()? != 0 {
             return None;
         }
     }
@@ -108,28 +119,42 @@ struct DecimalProduct {
 }
 
 impl DecimalProduct {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "evaluated at compile time, where overflow is a compile error"
+    )]
     const PART: i128 = 10_i128.pow(14);
     const BASE: i128 = Self::PART * Self::PART;
 
-    fn new(left: Decimal, right: Decimal) -> Self {
+    // The split keeps every step within i128, so the checked operations
+    // only guard the invariant.
+    fn new(left: Decimal, right: Decimal) -> Option<Self> {
         let part = Self::PART;
         let (left_high, left_low) = (left.mantissa() / part, left.mantissa() % part);
         let (right_high, right_low) = (right.mantissa() / part, right.mantissa() % part);
-        let low_product = left_low * right_low;
-        let middle = left_high * right_low + left_low * right_high + low_product / part;
-        Self {
-            high: left_high * right_high + middle / part,
-            low: (middle % part) * part + low_product % part,
-            scale: left.scale() + right.scale(),
-        }
+        let low_product = left_low.checked_mul(right_low)?;
+        let middle = left_high
+            .checked_mul(right_low)?
+            .checked_add(left_low.checked_mul(right_high)?)?
+            .checked_add(low_product / part)?;
+        Some(Self {
+            high: left_high
+                .checked_mul(right_high)?
+                .checked_add(middle / part)?,
+            low: (middle % part)
+                .checked_mul(part)?
+                .checked_add(low_product % part)?,
+            scale: left.scale().checked_add(right.scale())?,
+        })
     }
 
-    fn drop_last_digit(&mut self) -> i128 {
+    fn drop_last_digit(&mut self) -> Option<i128> {
         let digit = self.low % 10;
-        self.low = self.low / 10 + (self.high % 10) * (Self::BASE / 10);
+        let low = (self.low / 10).checked_add((self.high % 10).checked_mul(Self::BASE / 10)?)?;
+        self.scale = self.scale.checked_sub(1)?;
+        self.low = low;
         self.high /= 10;
-        self.scale -= 1;
-        digit
+        Some(digit)
     }
 
     fn coefficient(&self) -> Option<i128> {
@@ -149,9 +174,10 @@ pub(crate) fn write_decimal<S: Serializer>(
 pub fn format_eight_places(value: Decimal) -> Option<String> {
     let units = posting_units(value)?;
     let sign = if units < 0 { "-" } else { "" };
-    let magnitude = units.abs();
-    let whole = magnitude / UNITS_PER_WHOLE;
-    let fraction = magnitude % UNITS_PER_WHOLE;
+    let magnitude = units.unsigned_abs();
+    let per_whole = UNITS_PER_WHOLE.unsigned_abs();
+    let whole = magnitude.checked_div(per_whole)?;
+    let fraction = magnitude.checked_rem(per_whole)?;
     Some(format!("{sign}{whole}.{fraction:08}"))
 }
 

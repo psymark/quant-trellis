@@ -1,3 +1,9 @@
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the CLI binary prints what the library returns"
+)]
+
 mod text;
 
 use std::{
