@@ -4,6 +4,8 @@ The replay compares two independent simulated BTC/USDT portfolios using the same
 
 ## Replay rules
 
+This section is the authoritative statement of the replay's ordering and accounting rules. The code comments point here.
+
 - At a shared timestamp, credit contributions at their exact amounts first, then process the completed candle's close and its decisions, then process the next candle's open and its fill attempts. Each phase visits the scheduled portfolio before the drawdown portfolio and handles purchases in contribution credit order. Contributions with the same time follow their input order.
 - Each contribution creates one planned purchase per portfolio. The drawdown rule updates its peak at every close, including closes before any contribution arrives or after all purchases finish. Each strategy makes a decision only when it has a waiting purchase and applies that decision to all its waiting purchases.
 - When deciding, the drawdown rule computes the trigger price exactly as the peak multiplied by one minus the threshold. It requests a buy when the close is at or below that price. The displayed drawdown is the fraction lost from the peak, rounded down to eight decimal places. It is at or above the threshold exactly when the rule requests a buy.
@@ -15,7 +17,7 @@ The replay compares two independent simulated BTC/USDT portfolios using the same
 
 ## Limits
 
-Use JSON strings for amounts, purchase budgets, and prices. The replay rejects JSON numbers for those fields, unknown fields anywhere in the input, nonzero digits beyond eight decimal places, nonzero fractional-second digits beyond the ninth in RFC 3339 timestamps, and leap seconds. Trailing zeros are accepted. Timestamps must use the RFC 3339 form, such as `2026-01-01T00:00:00Z` or `2026-01-01T02:00:00+02:00`.
+Use JSON strings for amounts, purchase budgets, and prices. Each string must be ASCII digits with an optional leading minus and an optional fractional part, such as `100`, `9200.5`, or `0.01`. The replay rejects a plus sign, exponents, underscores, whitespace, and a missing whole or fractional part such as `.5` or `110.`. It also rejects JSON numbers for those fields, unknown fields anywhere in the input, nonzero digits beyond eight decimal places, nonzero fractional-second digits beyond the ninth in timestamps, and leap seconds. Trailing zeros are accepted. Timestamps must use the RFC 3339 form, such as `2026-01-01T00:00:00Z` or `2026-01-01T02:00:00+02:00`, with an offset from `-23:59` to `+23:59`.
 
 The practical ceiling for USDT amounts at full eight-place precision is about 7.9 × 10^20 USDT. Larger amounts can fit when they need fewer decimal places. If a calculation cannot preserve the required precision, the replay stops with an error naming the step.
 
@@ -86,7 +88,7 @@ Each directory supplies a candle file and a contribution file for the same CLI c
 ## Reading path
 
 1. [crates/cli/src/main.rs](../crates/cli/src/main.rs) — `run` reads both files, calls the engine with default settings, and chooses the output format. In [crates/cli/src/text.rs](../crates/cli/src/text.rs), `render` takes a typed replay result and `render_event` matches every event variant. Text uses the same values and event numbers as JSON for the events it prints. JSON carries every link field.
-2. [crates/replay/src/input.rs](../crates/replay/src/input.rs) — `read_decimal` parses exact decimals. `read_timestamp` checks for excess precision before parsing the timestamp.
+2. [crates/replay/src/input.rs](../crates/replay/src/input.rs) — `read_decimal` checks the decimal grammar and precision, then parses exact decimals. `read_timestamp` checks the RFC 3339 shape, the offset range, excess precision, and leap seconds before parsing the timestamp.
 3. [crates/replay/src/market.rs](../crates/replay/src/market.rs) — `CandleFile::validate` checks price precision and candle order. In [crates/replay/src/schedule.rs](../crates/replay/src/schedule.rs), `ContributionFile::validate` checks amounts and budgets, and `ContributionFile::credit_order` keeps input order for ties.
 4. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `replay` and `credit_through` interleave credits, opens, and closes across the two portfolios. Follow two candles that share a boundary.
 5. [crates/replay/src/strategy.rs](../crates/replay/src/strategy.rs) — `Drawdown` updates its peak in `Strategy::observe_close`. `Scheduled` requests a buy in `Strategy::decide`, while `Drawdown` uses that method to check its trigger. In [crates/replay/src/arithmetic.rs](../crates/replay/src/arithmetic.rs), `exact_product` computes the trigger without rounding, and `floor_drawdown` rounds the reported drawdown down.

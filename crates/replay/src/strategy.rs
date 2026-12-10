@@ -1,5 +1,5 @@
-//! Rules observe completed candles and retain only their own strategy state.
-//! Each rule makes one decision per close when any of its purchases are eligible.
+//! The purchase rules. Each sees only completed candles and keeps only its own
+//! state. `docs/replay.md` (Replay rules) states when a rule decides.
 
 use rust_decimal::Decimal;
 
