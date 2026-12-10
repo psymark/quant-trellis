@@ -1,8 +1,5 @@
-//! Contribution credits and the one planned purchase each credit creates.
-//!
-//! Entries are credited by time, using input order to break ties. Each
-//! purchase uses its own budget for sizing, while the portfolio's current cash
-//! covers the cost and the fee.
+//! The contribution schedule. Each contribution credits cash and creates one
+//! planned purchase per portfolio.
 
 use std::collections::BTreeSet;
 
@@ -12,9 +9,8 @@ use serde::Deserialize;
 
 use crate::{
     ReplayError,
-    arithmetic::has_posting_precision,
+    arithmetic::check_posting_precision,
     input::{read_decimal, read_timestamp},
-    result::{EventId, PlannedPurchaseSummary, PurchaseLinks, PurchaseOutcome},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,10 +54,7 @@ impl TryFrom<ContributionInput> for Contribution {
 }
 
 impl ContributionFile {
-    pub(crate) fn credit_order(
-        &self,
-        final_close: Timestamp,
-    ) -> Result<Vec<&Contribution>, ReplayError> {
+    pub(crate) fn validate(&self, final_close: Timestamp) -> Result<(), ReplayError> {
         if self.currency != "USDT" {
             return Err(ReplayError::InvalidInput(format!(
                 "expected contribution currency USDT, got {:?}",
@@ -84,11 +77,7 @@ impl ContributionFile {
                 ("amount", contribution.amount),
                 ("purchase_budget", contribution.purchase_budget),
             ] {
-                if !has_posting_precision(value) {
-                    return Err(error(&format!(
-                        "{field} must have at most 8 decimal places"
-                    )));
-                }
+                check_posting_precision(field, value).map_err(|message| error(&message))?;
             }
             if contribution.purchase_budget > contribution.amount {
                 return Err(error("purchase_budget exceeds amount"));
@@ -100,39 +89,13 @@ impl ContributionFile {
                 return Err(error("time is after the final candle close"));
             }
         }
+        Ok(())
+    }
+
+    /// Credit by time. The stable sort keeps input order for equal times.
+    pub(crate) fn credit_order(&self) -> Vec<&Contribution> {
         let mut ordered = self.contributions.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|contribution| contribution.time);
-        Ok(ordered)
-    }
-}
-
-pub(crate) struct PlannedPurchase {
-    pub links: PurchaseLinks,
-    pub budget: Decimal,
-    pub state: PurchaseState,
-}
-
-pub(crate) enum PurchaseState {
-    Waiting(Option<EventId>),
-    BuyRequested(EventId),
-    Finished(PurchaseOutcome),
-}
-
-impl PlannedPurchase {
-    pub fn into_summary(self) -> PlannedPurchaseSummary {
-        let outcome = match self.state {
-            PurchaseState::Waiting(last_decision_id) => {
-                PurchaseOutcome::WaitingAtEndOfReplay { last_decision_id }
-            }
-            PurchaseState::Finished(outcome) => outcome,
-            PurchaseState::BuyRequested(_) => {
-                unreachable!("the next open or final close resolves every buy request")
-            }
-        };
-        PlannedPurchaseSummary {
-            links: self.links,
-            purchase_budget: self.budget,
-            outcome,
-        }
+        ordered
     }
 }
