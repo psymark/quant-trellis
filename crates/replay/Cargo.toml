@@ -11,6 +11,7 @@ rust_decimal.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+num-bigint.workspace = true
 rust_decimal_macros.workspace = true
 serde_json.workspace = true
 
