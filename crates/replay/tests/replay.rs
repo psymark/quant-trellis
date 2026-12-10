@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ use trellis_replay::{
     ReplayError, ReplayResult, ReplaySettings, StrategyId, format_eight_places, replay,
 };
 
-fn time(value: &str) -> DateTime<Utc> {
+fn time(value: &str) -> Timestamp {
     value.parse().unwrap()
 }
 
@@ -94,7 +94,7 @@ fn assert_fill(
     result: &ReplayResult,
     fill: &Event,
     contribution_id: &str,
-    time: DateTime<Utc>,
+    time: Timestamp,
     expected: [Decimal; 4],
 ) {
     let EventKind::Fill {
@@ -1177,6 +1177,49 @@ fn malformed_timestamps_name_the_record_and_field() {
     assert_eq!(
         error.to_string(),
         "contribution \"c1\": time is not an RFC 3339 timestamp"
+    );
+}
+
+#[test]
+fn timestamps_must_be_rfc_3339() {
+    for value in [
+        "2026-01-01T00:00Z",
+        "20260101T000000Z",
+        "2026-01-01T00:00:00Z[UTC]",
+        "2026-01-01T00:00:00+0000",
+        "2026-01-01T00:00:00,5Z",
+        "2026-01-01T00:00:00.Z",
+        "2026-01-01T00:00:00",
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open_time"] = json!(value);
+        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "candle A: open_time is not an RFC 3339 timestamp",
+            "{value}"
+        );
+    }
+    for (value, expected) in [
+        ("2026-01-01t02:00:00+02:00", "2026-01-01T00:00:00Z"),
+        ("2026-01-01 00:00:00z", "2026-01-01T00:00:00Z"),
+        ("2026-01-01T00:00:00.5-00:00", "2026-01-01T00:00:00.5Z"),
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open_time"] = json!(value);
+        let market = serde_json::from_value::<CandleFile>(market).unwrap();
+        assert_eq!(market.candles[0].open_time, time(expected), "{value}");
+    }
+}
+
+#[test]
+fn leap_seconds_are_rejected_instead_of_moved() {
+    let (_, mut schedule) = json_inputs();
+    schedule["contributions"][0]["time"] = json!("2025-12-31T23:59:60Z");
+    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "contribution \"c1\": time is a leap second, which the replay does not support"
     );
 }
 

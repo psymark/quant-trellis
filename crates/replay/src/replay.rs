@@ -5,7 +5,7 @@
 
 use std::{error::Error, fmt};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
 
 use crate::{
@@ -159,7 +159,7 @@ pub fn replay(
 }
 
 fn credit_through(
-    time: DateTime<Utc>,
+    time: Timestamp,
     remaining: &mut &[&Contribution],
     portfolios: &mut [Portfolio; 2],
     trace: &mut Trace,
@@ -427,17 +427,17 @@ impl Trace {
         std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
     }
 
-    fn market(&mut self, time: DateTime<Utc>, kind: EventKind) -> EventId {
+    fn market(&mut self, time: Timestamp, kind: EventKind) -> EventId {
         self.record(time, None, kind)
     }
 
-    fn portfolio(&mut self, time: DateTime<Utc>, id: StrategyId, kind: EventKind) -> EventId {
+    fn portfolio(&mut self, time: Timestamp, id: StrategyId, kind: EventKind) -> EventId {
         self.record(time, Some(id), kind)
     }
 
     fn record(
         &mut self,
-        time: DateTime<Utc>,
+        time: Timestamp,
         portfolio: Option<StrategyId>,
         kind: EventKind,
     ) -> EventId {

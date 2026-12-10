@@ -1,6 +1,6 @@
 //! Market input in chronological candle order. Adjacent candles may touch.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer, de};
 
@@ -24,8 +24,8 @@ pub struct CandleFile {
 #[serde(try_from = "CandleInput")]
 pub struct Candle {
     pub label: Option<String>,
-    pub open_time: DateTime<Utc>,
-    pub close_time: DateTime<Utc>,
+    pub open_time: Timestamp,
+    pub close_time: Timestamp,
     pub open: Decimal,
     pub close: Decimal,
 }
