@@ -63,7 +63,6 @@ pub struct Event {
 pub enum EventKind {
     ContributionCredited {
         contribution_id: String,
-        planned_purchase_id: String,
         #[serde(serialize_with = "write_posting")]
         amount: Decimal,
         #[serde(serialize_with = "write_posting")]
@@ -141,9 +140,10 @@ pub enum EventKind {
     },
 }
 
+/// Identifies a planned purchase within its portfolio. Each contribution
+/// creates exactly one planned purchase per portfolio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PurchaseLinks {
-    pub planned_purchase_id: String,
     pub contribution_id: String,
     pub contribution_event_id: EventId,
 }

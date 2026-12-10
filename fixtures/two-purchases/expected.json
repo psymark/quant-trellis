@@ -33,7 +33,6 @@
         "total_fees": "1.99999952",
         "planned_purchases": [
           {
-            "planned_purchase_id": "purchase-1",
             "contribution_id": "c1",
             "contribution_event_id": 1,
             "purchase_budget": "100.00000000",
@@ -42,7 +41,6 @@
             "fill_id": 10
           },
           {
-            "planned_purchase_id": "purchase-15",
             "contribution_id": "c2",
             "contribution_event_id": 15,
             "purchase_budget": "100.00000000",
@@ -67,7 +65,6 @@
         "total_fees": "1.99999904",
         "planned_purchases": [
           {
-            "planned_purchase_id": "purchase-3",
             "contribution_id": "c1",
             "contribution_event_id": 3,
             "purchase_budget": "100.00000000",
@@ -76,7 +73,6 @@
             "fill_id": 29
           },
           {
-            "planned_purchase_id": "purchase-17",
             "contribution_id": "c2",
             "contribution_event_id": 17,
             "purchase_budget": "100.00000000",
@@ -96,7 +92,6 @@
       "portfolio": "scheduled",
       "kind": "contribution_credited",
       "contribution_id": "c1",
-      "planned_purchase_id": "purchase-1",
       "amount": "110.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 2
@@ -120,7 +115,6 @@
       "portfolio": "drawdown",
       "kind": "contribution_credited",
       "contribution_id": "c1",
-      "planned_purchase_id": "purchase-3",
       "amount": "110.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 4
@@ -161,7 +155,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "decision",
-      "planned_purchase_id": "purchase-1",
       "contribution_id": "c1",
       "contribution_event_id": 1,
       "candle_closed_id": 6,
@@ -175,7 +168,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "decision",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "candle_closed_id": 6,
@@ -202,7 +194,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "fill",
-      "planned_purchase_id": "purchase-1",
       "contribution_id": "c1",
       "contribution_event_id": 1,
       "decision_id": 7,
@@ -271,7 +262,6 @@
       "portfolio": "scheduled",
       "kind": "contribution_credited",
       "contribution_id": "c2",
-      "planned_purchase_id": "purchase-15",
       "amount": "110.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 16
@@ -295,7 +285,6 @@
       "portfolio": "drawdown",
       "kind": "contribution_credited",
       "contribution_id": "c2",
-      "planned_purchase_id": "purchase-17",
       "amount": "110.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 18
@@ -327,7 +316,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "decision",
-      "planned_purchase_id": "purchase-15",
       "contribution_id": "c2",
       "contribution_event_id": 15,
       "candle_closed_id": 19,
@@ -341,7 +329,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "decision",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "candle_closed_id": 19,
@@ -359,7 +346,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "decision",
-      "planned_purchase_id": "purchase-17",
       "contribution_id": "c2",
       "contribution_event_id": 17,
       "candle_closed_id": 19,
@@ -386,7 +372,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "fill",
-      "planned_purchase_id": "purchase-15",
       "contribution_id": "c2",
       "contribution_event_id": 15,
       "decision_id": 20,
@@ -454,7 +439,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "fill",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "decision_id": 21,
@@ -522,7 +506,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "fill",
-      "planned_purchase_id": "purchase-17",
       "contribution_id": "c2",
       "contribution_event_id": 17,
       "decision_id": 22,
