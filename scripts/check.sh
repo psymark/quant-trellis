@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the checks that CI runs. Needs cargo-deny, cargo-machete and the
 # minimum supported Rust toolchain:
-#   cargo install --locked cargo-deny cargo-machete
+#   cargo install --locked cargo-deny@0.22.3 cargo-machete@0.10.1
 #   rustup toolchain install 1.88 --profile minimal
 set -euo pipefail
 cd "$(dirname "$0")/.."

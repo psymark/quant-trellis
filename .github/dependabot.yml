@@ -9,6 +9,12 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    commit-message:
+      prefix: "chore(deps)"
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     commit-message:
