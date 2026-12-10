@@ -317,7 +317,6 @@ impl Portfolio {
                         EventKind::PurchaseUnfilled {
                             purchase: purchase.links.clone(),
                             decision_id,
-                            reason: "Unfilled at end of replay.",
                         },
                     );
                     PurchaseState::Finished(PurchaseOutcome::UnfilledAtEndOfReplay {
@@ -435,7 +434,8 @@ fn record_fill(
             quantity: filled.quantity,
             purchase_cost: filled.cost,
             fee_id,
-            posting_ids: [cost_posting_id, btc_posting_id, fee_posting_id],
+            cost_posting_id,
+            btc_posting_id,
         },
     )?;
     trace.record_reserved(
@@ -525,7 +525,6 @@ impl Trace {
     ) -> EventId {
         let [id] = self.upcoming();
         self.events.push(Event {
-            seq: id.0,
             id,
             time,
             portfolio,
