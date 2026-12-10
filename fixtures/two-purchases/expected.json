@@ -154,8 +154,11 @@
       "contribution_event_id": 1,
       "candle_closed_id": 6,
       "action": "buy",
-      "reason": "This is the first eligible candle close for the scheduled purchase.",
-      "observed_close": "10000"
+      "reason": "first_eligible_close",
+      "observed_close": "10000",
+      "observation": {
+        "strategy": "scheduled"
+      }
     },
     {
       "id": 8,
@@ -166,12 +169,15 @@
       "contribution_event_id": 3,
       "candle_closed_id": 6,
       "action": "wait",
-      "reason": "The close is above the drawdown trigger price.",
+      "reason": "above_trigger",
       "observed_close": "10000",
-      "peak": "10000",
-      "drawdown": "0.00000000",
-      "threshold": "0.10",
-      "trigger_price": "9000.00"
+      "observation": {
+        "strategy": "drawdown",
+        "peak": "10000",
+        "drawdown": "0.00000000",
+        "threshold": "0.10",
+        "trigger_price": "9000.00"
+      }
     },
     {
       "id": 9,
@@ -299,8 +305,11 @@
       "contribution_event_id": 15,
       "candle_closed_id": 19,
       "action": "buy",
-      "reason": "This is the first eligible candle close for the scheduled purchase.",
-      "observed_close": "9000"
+      "reason": "first_eligible_close",
+      "observed_close": "9000",
+      "observation": {
+        "strategy": "scheduled"
+      }
     },
     {
       "id": 21,
@@ -311,12 +320,15 @@
       "contribution_event_id": 3,
       "candle_closed_id": 19,
       "action": "buy",
-      "reason": "The close is at or below the drawdown trigger price.",
+      "reason": "at_or_below_trigger",
       "observed_close": "9000",
-      "peak": "10000",
-      "drawdown": "0.10000000",
-      "threshold": "0.10",
-      "trigger_price": "9000.00"
+      "observation": {
+        "strategy": "drawdown",
+        "peak": "10000",
+        "drawdown": "0.10000000",
+        "threshold": "0.10",
+        "trigger_price": "9000.00"
+      }
     },
     {
       "id": 22,
@@ -327,12 +339,15 @@
       "contribution_event_id": 17,
       "candle_closed_id": 19,
       "action": "buy",
-      "reason": "The close is at or below the drawdown trigger price.",
+      "reason": "at_or_below_trigger",
       "observed_close": "9000",
-      "peak": "10000",
-      "drawdown": "0.10000000",
-      "threshold": "0.10",
-      "trigger_price": "9000.00"
+      "observation": {
+        "strategy": "drawdown",
+        "peak": "10000",
+        "drawdown": "0.10000000",
+        "threshold": "0.10",
+        "trigger_price": "9000.00"
+      }
     },
     {
       "id": 23,
