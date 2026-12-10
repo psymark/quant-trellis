@@ -296,7 +296,7 @@ impl Portfolio {
                     action: decision.action,
                     reason: decision.reason,
                     observed_close: candle.close,
-                    drawdown: decision.drawdown,
+                    observation: decision.observation,
                 },
             );
             purchase.state = match decision.action {
