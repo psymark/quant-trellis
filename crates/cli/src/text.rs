@@ -4,8 +4,9 @@ use std::io::{self, Write};
 
 use rust_decimal::Decimal;
 use trellis_replay::{
-    Asset, DecisionAction, EventId, EventKind, PortfolioResult, PostingCause, PurchaseOutcome,
-    RejectionReason, ReplayResult, StrategyId, format_eight_places, format_timestamp,
+    Asset, DecisionAction, DecisionReason, EventId, EventKind, PortfolioResult, PostingCause,
+    PurchaseOutcome, RejectionReason, ReplayResult, StrategyId, StrategyObservation,
+    format_eight_places, format_timestamp,
 };
 
 pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
@@ -79,7 +80,7 @@ fn render_event(out: &mut impl Write, event: &EventKind) -> io::Result<()> {
             action,
             observed_close,
             reason,
-            drawdown,
+            observation,
         } => {
             let action = match action {
                 DecisionAction::Buy => "buy",
@@ -90,7 +91,7 @@ fn render_event(out: &mut impl Write, event: &EventKind) -> io::Result<()> {
                 "{action} {} (credit #{}, close #{close_id}) | close {observed_close}",
                 purchase.contribution_id, purchase.contribution_event_id.0,
             )?;
-            if let Some(observation) = drawdown {
+            if let StrategyObservation::Drawdown(observation) = observation {
                 write!(
                     out,
                     " | peak {} | drawdown {} (threshold {}) | trigger {}",
@@ -100,7 +101,7 @@ fn render_event(out: &mut impl Write, event: &EventKind) -> io::Result<()> {
                     observation.trigger_price,
                 )?;
             }
-            writeln!(out, " | {reason}")
+            writeln!(out, " | {}", reason_text(*reason))
         }
         EventKind::Fill {
             purchase,
@@ -237,6 +238,16 @@ fn render_summary(out: &mut impl Write, portfolio: &PortfolioResult) -> io::Resu
         }
     }
     Ok(())
+}
+
+fn reason_text(reason: DecisionReason) -> &'static str {
+    match reason {
+        DecisionReason::FirstEligibleClose => {
+            "This is the first eligible candle close for the scheduled purchase."
+        }
+        DecisionReason::AboveTrigger => "The close is above the drawdown trigger price.",
+        DecisionReason::AtOrBelowTrigger => "The close is at or below the drawdown trigger price.",
+    }
 }
 
 fn strategy_name(strategy: StrategyId) -> &'static str {

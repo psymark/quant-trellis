@@ -6,7 +6,9 @@ use rust_decimal::Decimal;
 use crate::{
     Candle, ReplayError,
     arithmetic::{exact_product, floor_drawdown},
-    result::{DecisionAction, DrawdownObservation, StrategyId},
+    result::{
+        DecisionAction, DecisionReason, DrawdownObservation, StrategyId, StrategyObservation,
+    },
 };
 
 pub(crate) trait Strategy {
@@ -28,8 +30,8 @@ impl StrategyId {
 
 pub(crate) struct Decision {
     pub action: DecisionAction,
-    pub reason: &'static str,
-    pub drawdown: Option<DrawdownObservation>,
+    pub reason: DecisionReason,
+    pub observation: StrategyObservation,
 }
 
 pub(crate) struct Scheduled;
@@ -42,8 +44,8 @@ impl Strategy for Scheduled {
     fn decide(&self, _: &Candle) -> Result<Decision, ReplayError> {
         Ok(Decision {
             action: DecisionAction::Buy,
-            reason: "This is the first eligible candle close for the scheduled purchase.",
-            drawdown: None,
+            reason: DecisionReason::FirstEligibleClose,
+            observation: StrategyObservation::Scheduled,
         })
     }
 }
@@ -78,15 +80,9 @@ impl Strategy for Drawdown {
             .and_then(|fraction| exact_product(self.peak, fraction))
             .ok_or(ReplayError::Arithmetic("calculating the drawdown trigger"))?;
         let (action, reason) = if close <= trigger_price {
-            (
-                DecisionAction::Buy,
-                "The close is at or below the drawdown trigger price.",
-            )
+            (DecisionAction::Buy, DecisionReason::AtOrBelowTrigger)
         } else {
-            (
-                DecisionAction::Wait,
-                "The close is above the drawdown trigger price.",
-            )
+            (DecisionAction::Wait, DecisionReason::AboveTrigger)
         };
 
         let drawdown = floor_drawdown(self.peak, close)
@@ -94,7 +90,7 @@ impl Strategy for Drawdown {
         Ok(Decision {
             action,
             reason,
-            drawdown: Some(DrawdownObservation {
+            observation: StrategyObservation::Drawdown(DrawdownObservation {
                 peak: self.peak,
                 drawdown,
                 threshold: self.threshold,

@@ -29,8 +29,9 @@ pub use arithmetic::format_eight_places;
 pub use market::{Candle, CandleFile};
 pub use replay::{ReplayError, ReplaySettings, replay};
 pub use result::{
-    Asset, DecisionAction, DrawdownObservation, Event, EventId, EventKind, PlannedPurchaseSummary,
-    PortfolioResult, PortfolioSummary, Posting, PostingCause, PurchaseLinks, PurchaseOutcome,
-    RejectionReason, ReplayResult, ReplayRules, ResultSettings, StrategyId, format_timestamp,
+    Asset, DecisionAction, DecisionReason, DrawdownObservation, Event, EventId, EventKind,
+    PlannedPurchaseSummary, PortfolioResult, PortfolioSummary, Posting, PostingCause,
+    PurchaseLinks, PurchaseOutcome, RejectionReason, ReplayResult, ReplayRules, ResultSettings,
+    StrategyId, StrategyObservation, format_timestamp,
 };
 pub use schedule::{Contribution, ContributionFile};
