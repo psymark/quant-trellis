@@ -49,7 +49,7 @@ pub struct EventId(pub usize);
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Event {
-    pub seq: usize,
+    /// The event's one-based position in `events`.
     pub id: EventId,
     #[serde(serialize_with = "write_timestamp")]
     pub time: Timestamp,
@@ -102,7 +102,10 @@ pub enum EventKind {
         #[serde(serialize_with = "write_posting")]
         purchase_cost: Decimal,
         fee_id: EventId,
-        posting_ids: [EventId; 3],
+        /// Debits the purchase cost. The fee's own posting is on the fee.
+        cost_posting_id: EventId,
+        /// Credits the BTC quantity.
+        btc_posting_id: EventId,
     },
     Fee {
         fill_id: EventId,
@@ -132,11 +135,11 @@ pub enum EventKind {
         #[serde(serialize_with = "write_posting")]
         available: Decimal,
     },
+    /// A buy requested at the final close, which has no next open.
     PurchaseUnfilled {
         #[serde(flatten)]
         purchase: PurchaseLinks,
         decision_id: EventId,
-        reason: &'static str,
     },
 }
 

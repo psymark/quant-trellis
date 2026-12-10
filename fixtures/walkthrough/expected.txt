@@ -20,7 +20,7 @@ Valuation price: final candle close
   #7  [scheduled] buy c1 (credit #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
   #8  [drawdown] wait c1 (credit #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
   #9  [market] Candle B open 10000
-  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
+  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee #11
   #11 [scheduled] Fee 1.00000000 USDT | fill #10 | posting #14
   #12 [scheduled] Posting -100.00000000 USDT | fill #10 | balance 10.00000000 USDT
   #13 [scheduled] Posting 0.01000000 BTC | fill #10 | balance 0.01000000 BTC
@@ -30,7 +30,7 @@ Valuation price: final candle close
   #15 [market] Candle B close 9000
   #16 [drawdown] buy c1 (credit #3, close #15) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
   #17 [market] Candle C open 9200
-  #18 [drawdown] Fill c1 (credit #3, decision #16, open #17) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #19 | cash 9.00004848 USDT | BTC 0.01086956
+  #18 [drawdown] Fill c1 (credit #3, decision #16, open #17) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee #19
   #19 [drawdown] Fee 0.99999952 USDT | fill #18 | posting #22
   #20 [drawdown] Posting -99.99995200 USDT | fill #18 | balance 10.00004800 USDT
   #21 [drawdown] Posting 0.01086956 BTC | fill #18 | balance 0.01086956 BTC
