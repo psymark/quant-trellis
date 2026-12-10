@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
@@ -29,7 +29,7 @@ pub struct ContributionFile {
 #[serde(try_from = "ContributionInput")]
 pub struct Contribution {
     pub id: String,
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub amount: Decimal,
     pub purchase_budget: Decimal,
 }
@@ -60,7 +60,7 @@ impl TryFrom<ContributionInput> for Contribution {
 impl ContributionFile {
     pub(crate) fn credit_order(
         &self,
-        final_close: DateTime<Utc>,
+        final_close: Timestamp,
     ) -> Result<Vec<&Contribution>, ReplayError> {
         if self.currency != "USDT" {
             return Err(ReplayError::InvalidInput(format!(
