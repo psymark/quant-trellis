@@ -1,0 +1,40 @@
+BTC/USDT offline replay
+Candles: Insufficient funds: BTC/USDT opens for purchase attempts at 10000 and 9200 (synthetic)
+Contributions: Insufficient funds: one 100 USDT contribution with a 100 USDT purchase budget
+Fee rate 0.01 (USDT) | drawdown threshold 0.10 | fills at next candle open
+Rounding: BTC down to 8 places, USDT half up to 8 places
+Sizing: floor(purchase_budget / open) to 8 BTC places
+Fee basis: fee_rate x rounded purchase_cost
+Drawdown peak: highest close since replay start, including the current close
+Valuation price: final candle close
+
+2026-01-01T00:00:00Z
+  #1  [scheduled] Contribution c1: 100.00000000 USDT | purchase-1 budget 100.00000000 USDT | posting #2
+  #2  [scheduled] Posting 100.00000000 USDT | contribution #1 | balance 100.00000000 USDT
+  #3  [drawdown] Contribution c1: 100.00000000 USDT | purchase-3 budget 100.00000000 USDT | posting #4
+  #4  [drawdown] Posting 100.00000000 USDT | contribution #3 | balance 100.00000000 USDT
+  #5  [market] Candle A open 10000
+
+2026-01-02T00:00:00Z
+  #6  [market] Candle A close 10000
+  #7  [scheduled] buy purchase-1 (c1 #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
+  #8  [drawdown] wait purchase-3 (c1 #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
+  #9  [market] Candle B open 10000
+  #10 [scheduled] Rejected purchase-1 (c1 #1, decision #7, open #9): insufficient funds | attempted 0.01000000 BTC, cost 100.00000000 USDT, fee 1.00000000 USDT | required 101.00000000 USDT, available 100.00000000 USDT
+
+2026-01-03T00:00:00Z
+  #11 [market] Candle B close 9000
+  #12 [drawdown] buy purchase-3 (c1 #3, close #11) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
+  #13 [market] Candle C open 9200
+  #14 [drawdown] Rejected purchase-3 (c1 #3, decision #12, open #13): insufficient funds | attempted 0.01086956 BTC, cost 99.99995200 USDT, fee 0.99999952 USDT | required 100.99995152 USDT, available 100.00000000 USDT
+
+2026-01-04T00:00:00Z
+  #15 [market] Candle C close 12000
+
+Final valuation
+  [scheduled] 100.00000000 USDT cash + 0.00000000 BTC x 12000 USDT/BTC = 100.00000000 USDT equity
+    Mark at 2026-01-04T00:00:00Z | BTC value 0.00000000 USDT | contributed 100.00000000 USDT | fees 0.00000000 USDT
+    purchase-1 (c1 #1): rejected (decision #7, rejection #10)
+  [drawdown] 100.00000000 USDT cash + 0.00000000 BTC x 12000 USDT/BTC = 100.00000000 USDT equity
+    Mark at 2026-01-04T00:00:00Z | BTC value 0.00000000 USDT | contributed 100.00000000 USDT | fees 0.00000000 USDT
+    purchase-3 (c1 #3): rejected (decision #12, rejection #14)

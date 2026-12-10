@@ -71,7 +71,7 @@ The engine prefixes the credit event's numeric `id` with `purchase-` to get the 
 
 ## Scenario fixtures
 
-Each directory supplies a candle file and a contribution file for the same CLI command.
+Each directory supplies a candle file and a contribution file for the same CLI command, and the exact output in `expected.txt` and `expected.json`. The CLI tests compare both byte for byte. After an intended output change, regenerate them with `TRELLIS_BLESS=1 cargo test -p trellis-cli` and review the diff.
 
 | Fixture | What to look for |
 | --- | --- |
@@ -93,7 +93,7 @@ Each directory supplies a candle file and a contribution file for the same CLI c
 6. [crates/replay/src/replay.rs](../crates/replay/src/replay.rs) — `Portfolio::decide_at_close` passes every close to the strategy and asks for a decision only when a purchase is waiting. It records that decision for each waiting purchase. `Portfolio::fill_at_open` resolves buy requests, and `record_fill` and `record_rejection` record each outcome and its links.
 7. [crates/replay/src/execution.rs](../crates/replay/src/execution.rs) — `attempt_fill` computes the attempted trade before checking cash. In [crates/replay/src/arithmetic.rs](../crates/replay/src/arithmetic.rs), `floor_btc_quantity` handles sizing and `round_usdt` applies half-up rounding to cost and fee. The public `format_eight_places` displays exact amounts and quantities in both output formats.
 8. [crates/replay/src/ledger.rs](../crates/replay/src/ledger.rs) — `Ledger::post` applies each signed change and records the resulting balance. Back in [crates/replay/src/replay.rs](../crates/replay/src/replay.rs), `Portfolio::into_result` uses those balances at the final mark.
-9. [crates/replay/src/result.rs](../crates/replay/src/result.rs) — `EventKind` and `PurchaseLinks` define the event fields and how purchases connect to their contributions. Follow those links in [crates/cli/tests/replay.rs](../crates/cli/tests/replay.rs) with `walkthrough_reconciles_the_two_portfolios`.
+9. [crates/replay/src/result.rs](../crates/replay/src/result.rs) — `EventKind` and `PurchaseLinks` define the event fields and how purchases connect to their contributions. Follow those links in [crates/cli/tests/replay.rs](../crates/cli/tests/replay.rs) with `json_links_and_postings_reconcile_in_every_fixture`.
 
 ## Exercise
 
