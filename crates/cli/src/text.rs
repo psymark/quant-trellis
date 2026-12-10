@@ -72,13 +72,12 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
     match event {
         EventKind::ContributionCredited {
             contribution_id,
-            planned_purchase_id,
             amount,
             purchase_budget,
             posting_id: EventId(posting_id),
         } => writeln!(
             out,
-            "Contribution {contribution_id}: {} USDT | {planned_purchase_id} budget {} USDT | posting #{posting_id}",
+            "Contribution {contribution_id}: {} USDT | budget {} USDT | posting #{posting_id}",
             eight_places(amount)?,
             eight_places(purchase_budget)?,
         ),
@@ -98,10 +97,8 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
             };
             write!(
                 out,
-                "{action} {} ({} #{}, close #{close_id}) | close {observed_close}",
-                purchase.planned_purchase_id,
-                purchase.contribution_id,
-                purchase.contribution_event_id.0,
+                "{action} {} (credit #{}, close #{close_id}) | close {observed_close}",
+                purchase.contribution_id, purchase.contribution_event_id.0,
             )?;
             if let Some(observation) = drawdown {
                 write!(
@@ -141,8 +138,7 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
             let btc = btc_posting(by_id, posting_ids)?;
             write!(
                 out,
-                "Fill {} ({} #{}, decision #{decision_id}, open #{open_id}) at {price}: {} BTC | cost {} USDT",
-                purchase.planned_purchase_id,
+                "Fill {} (credit #{}, decision #{decision_id}, open #{open_id}) at {price}: {} BTC | cost {} USDT",
                 purchase.contribution_id,
                 purchase.contribution_event_id.0,
                 eight_places(quantity)?,
@@ -199,8 +195,7 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
             };
             writeln!(
                 out,
-                "Rejected {} ({} #{}, decision #{decision_id}, open #{open_id}): {reason} | attempted {} BTC, cost {} USDT, fee {} USDT | required {} USDT, available {} USDT",
-                purchase.planned_purchase_id,
+                "Rejected {} (credit #{}, decision #{decision_id}, open #{open_id}): {reason} | attempted {} BTC, cost {} USDT, fee {} USDT | required {} USDT, available {} USDT",
                 purchase.contribution_id,
                 purchase.contribution_event_id.0,
                 eight_places(quantity)?,
@@ -216,10 +211,8 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
             reason,
         } => writeln!(
             out,
-            "{} ({} #{}, decision #{decision_id}) | {reason}",
-            purchase.planned_purchase_id,
-            purchase.contribution_id,
-            purchase.contribution_event_id.0,
+            "{} (credit #{}, decision #{decision_id}) | {reason}",
+            purchase.contribution_id, purchase.contribution_event_id.0,
         ),
     }
 }
@@ -247,8 +240,8 @@ fn render_summary(out: &mut impl Write, portfolio: &PortfolioResult) -> io::Resu
         let links = &purchase.links;
         write!(
             out,
-            "    {} ({} #{}): ",
-            links.planned_purchase_id, links.contribution_id, links.contribution_event_id.0,
+            "    {} (credit #{}): ",
+            links.contribution_id, links.contribution_event_id.0,
         )?;
         match purchase.outcome {
             PurchaseOutcome::Filled {

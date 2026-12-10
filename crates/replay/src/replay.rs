@@ -253,7 +253,6 @@ impl Portfolio {
             self.ledger
                 .post(Asset::Usdt, amount, PostingCause::Contribution(credit_id))?;
         let links = PurchaseLinks {
-            planned_purchase_id: format!("purchase-{}", credit_id.0),
             contribution_id: contribution.id.clone(),
             contribution_event_id: credit_id,
         };
@@ -263,7 +262,6 @@ impl Portfolio {
             portfolio,
             EventKind::ContributionCredited {
                 contribution_id: links.contribution_id.clone(),
-                planned_purchase_id: links.planned_purchase_id.clone(),
                 amount,
                 purchase_budget: contribution.purchase_budget,
                 posting_id,
