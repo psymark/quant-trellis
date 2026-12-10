@@ -33,7 +33,6 @@
         "total_fees": "0.00000000",
         "planned_purchases": [
           {
-            "planned_purchase_id": "purchase-1",
             "contribution_id": "c1",
             "contribution_event_id": 1,
             "purchase_budget": "100.00000000",
@@ -58,7 +57,6 @@
         "total_fees": "0.00000000",
         "planned_purchases": [
           {
-            "planned_purchase_id": "purchase-3",
             "contribution_id": "c1",
             "contribution_event_id": 3,
             "purchase_budget": "100.00000000",
@@ -78,7 +76,6 @@
       "portfolio": "scheduled",
       "kind": "contribution_credited",
       "contribution_id": "c1",
-      "planned_purchase_id": "purchase-1",
       "amount": "100.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 2
@@ -102,7 +99,6 @@
       "portfolio": "drawdown",
       "kind": "contribution_credited",
       "contribution_id": "c1",
-      "planned_purchase_id": "purchase-3",
       "amount": "100.00000000",
       "purchase_budget": "100.00000000",
       "posting_id": 4
@@ -143,7 +139,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "decision",
-      "planned_purchase_id": "purchase-1",
       "contribution_id": "c1",
       "contribution_event_id": 1,
       "candle_closed_id": 6,
@@ -157,7 +152,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "decision",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "candle_closed_id": 6,
@@ -184,7 +178,6 @@
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
       "kind": "purchase_rejected",
-      "planned_purchase_id": "purchase-1",
       "contribution_id": "c1",
       "contribution_event_id": 1,
       "decision_id": 7,
@@ -211,7 +204,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "decision",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "candle_closed_id": 11,
@@ -238,7 +230,6 @@
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
       "kind": "purchase_rejected",
-      "planned_purchase_id": "purchase-3",
       "contribution_id": "c1",
       "contribution_event_id": 3,
       "decision_id": 12,
