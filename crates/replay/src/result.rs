@@ -102,11 +102,10 @@ pub enum EventKind {
         purchase: PurchaseLinks,
         candle_closed_id: EventId,
         action: DecisionAction,
-        reason: &'static str,
+        reason: DecisionReason,
         #[serde(serialize_with = "write_decimal")]
         observed_close: Decimal,
-        #[serde(flatten)]
-        drawdown: Option<DrawdownObservation>,
+        observation: StrategyObservation,
     },
     CandleOpened {
         candle: String,
@@ -179,6 +178,28 @@ pub struct PurchaseLinks {
 pub enum DecisionAction {
     Buy,
     Wait,
+}
+
+/// Why a strategy decided as it did, as a stable code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionReason {
+    /// Scheduled: this is the first close at or after the contribution.
+    FirstEligibleClose,
+    /// Drawdown: the close is above the trigger price.
+    AboveTrigger,
+    /// Drawdown: the close is at or below the trigger price.
+    AtOrBelowTrigger,
+}
+
+/// What the deciding strategy observed beyond the close itself. The
+/// `strategy` tag names the variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "strategy", rename_all = "snake_case")]
+pub enum StrategyObservation {
+    /// The scheduled rule uses no state beyond the close.
+    Scheduled,
+    Drawdown(DrawdownObservation),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

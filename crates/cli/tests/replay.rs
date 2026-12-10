@@ -498,10 +498,11 @@ fn reports_the_exact_drawdown_trigger_and_floored_observation() {
                 && event["observed_close"] == "0.90000001"
         })
         .unwrap();
+    fields(decision, &[("action", "wait"), ("reason", "above_trigger")]);
     fields(
-        decision,
+        &decision["observation"],
         &[
-            ("action", "wait"),
+            ("strategy", "drawdown"),
             ("drawdown", "0.09999999"),
             ("trigger_price", "0.9000000090"),
         ],

@@ -145,7 +145,7 @@ fn drawdown_trigger_compares_exact_prices_and_floors_the_shown_drawdown() {
             "{close}"
         );
         assert_eq!(
-            serde_json::to_value(decision).unwrap()["drawdown"],
+            serde_json::to_value(decision).unwrap()["observation"]["drawdown"],
             shown,
             "{close}"
         );
