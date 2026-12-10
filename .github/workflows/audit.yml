@@ -1,0 +1,36 @@
+name: Audit
+
+# Checks dependencies against the RustSec advisory database, on changes
+# and weekly so a new advisory surfaces without anyone opening a PR. Keep
+# this check out of the required checks: an advisory published today
+# should not block an unrelated pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: detect
+        run: |
+          if compgen -G 'crates/*/Cargo.toml' > /dev/null; then
+            echo "has-crates=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No crates yet; skipping the advisory check."
+          fi
+      - if: steps.detect.outputs.has-crates == 'true'
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-deny@0.22.3
+      - if: steps.detect.outputs.has-crates == 'true'
+        run: cargo deny --locked check advisories

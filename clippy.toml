@@ -1,3 +1,29 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
+allow-panic-in-tests = true
+
+# The workspace lints catch operators and casts. These lists catch the
+# method calls and types that bypass them.
+disallowed-types = [
+  { path = "f32", reason = "money and quantities use Decimal" },
+  { path = "f64", reason = "money and quantities use Decimal" },
+  { path = "std::collections::HashMap", reason = "iteration order is nondeterministic; use BTreeMap" },
+  { path = "std::collections::HashSet", reason = "iteration order is nondeterministic; use BTreeSet" },
+]
+disallowed-methods = [
+  { path = "i64::pow", reason = "panics or wraps on overflow; use checked_pow" },
+  { path = "i128::pow", reason = "panics or wraps on overflow; use checked_pow" },
+  { path = "u64::pow", reason = "panics or wraps on overflow; use checked_pow" },
+  { path = "u128::pow", reason = "panics or wraps on overflow; use checked_pow" },
+  { path = "i64::abs", reason = "overflows on i64::MIN; use checked_abs or unsigned_abs" },
+  { path = "i128::abs", reason = "overflows on i128::MIN; use checked_abs or unsigned_abs" },
+  { path = "core::iter::Iterator::sum", reason = "panics on overflow; fold with checked_add" },
+  { path = "core::iter::Iterator::product", reason = "panics on overflow; fold with checked_mul" },
+  { path = "rust_decimal::prelude::FromPrimitive::from_f64", reason = "money and quantities use Decimal", allow-invalid = true },
+  { path = "rust_decimal::prelude::FromPrimitive::from_f32", reason = "money and quantities use Decimal", allow-invalid = true },
+  { path = "rust_decimal::prelude::ToPrimitive::to_f64", reason = "money and quantities use Decimal", allow-invalid = true },
+  { path = "rust_decimal::prelude::ToPrimitive::to_f32", reason = "money and quantities use Decimal", allow-invalid = true },
+  { path = "std::time::SystemTime::now", reason = "use explicit event time" },
+  { path = "std::time::Instant::now", reason = "use explicit event time" },
+]
