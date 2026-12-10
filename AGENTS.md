@@ -5,6 +5,7 @@ Build a self-hosted platform where people and agents can reproduce strategy expe
 ## Development
 
 - For runnable changes, verify a concrete expected result through the normal entry point. In the handoff, report the checks you ran and their results.
+- Run `scripts/check.sh` before committing. Follow the lint rules in the [checks section](CONTRIBUTING.md#checks).
 - Keep the Rust engine deterministic. Use explicit event time and decimal or fixed-point arithmetic for money and quantities. Keep strategy decisions, fills, and ledger postings traceable.
 - Surface changes to financial semantics, live permissions, or project scope with the trade-off and a recommendation. Make routine, reversible choices within the assigned task.
 - Follow the [commit convention](CONTRIBUTING.md) when committing.
