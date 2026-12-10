@@ -1,18 +1,12 @@
 //! Render the typed replay result for the terminal.
 
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-};
+use std::io::{self, Write};
 
 use rust_decimal::Decimal;
 use trellis_replay::{
-    Asset, DecisionAction, EventId, EventKind, PortfolioResult, Posting, PostingCause,
-    PurchaseOutcome, RejectionReason, ReplayResult, StrategyId, format_eight_places,
-    format_timestamp,
+    Asset, DecisionAction, EventId, EventKind, PortfolioResult, PostingCause, PurchaseOutcome,
+    RejectionReason, ReplayResult, StrategyId, format_eight_places, format_timestamp,
 };
-
-type EventsById<'a> = BTreeMap<usize, &'a EventKind>;
 
 pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     let settings = &trace.settings;
@@ -40,11 +34,6 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     writeln!(out, "Drawdown peak: {}", settings.drawdown_peak)?;
     writeln!(out, "Valuation price: {}", settings.valuation_price)?;
 
-    let by_id = trace
-        .events
-        .iter()
-        .map(|event| (event.id.0, &event.kind))
-        .collect::<EventsById<'_>>();
     let mut previous_time = None;
     for event in &trace.events {
         if previous_time != Some(event.time) {
@@ -54,7 +43,7 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
         }
         let portfolio = event.portfolio.map_or("market", strategy_name);
         write!(out, "  #{:<2} [{portfolio}] ", event.id.0)?;
-        render_event(out, &event.kind, &by_id)?;
+        render_event(out, &event.kind)?;
     }
 
     writeln!(out, "\nFinal valuation")?;
@@ -68,7 +57,7 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     clippy::too_many_lines,
     reason = "one flat arm per event kind reads best as a single exhaustive match"
 )]
-fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>) -> io::Result<()> {
+fn render_event(out: &mut impl Write, event: &EventKind) -> io::Result<()> {
     match event {
         EventKind::ContributionCredited {
             contribution_id,
@@ -120,39 +109,15 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
             quantity,
             purchase_cost,
             fee_id: EventId(fee_id),
-            posting_ids,
-        } => {
-            let Some(EventKind::Fee {
-                amount,
-                currency,
-                posting_id,
-                ..
-            }) = by_id.get(fee_id)
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("missing fee #{fee_id}"),
-                ));
-            };
-            let cash = linked_posting(by_id, *posting_id)?;
-            let btc = btc_posting(by_id, posting_ids)?;
-            write!(
-                out,
-                "Fill {} (credit #{}, decision #{decision_id}, open #{open_id}) at {price}: {} BTC | cost {} USDT",
-                purchase.contribution_id,
-                purchase.contribution_event_id.0,
-                eight_places(quantity)?,
-                eight_places(purchase_cost)?,
-            )?;
-            writeln!(
-                out,
-                " | fee {} {} #{fee_id} | cash {} USDT | BTC {}",
-                eight_places(amount)?,
-                asset_name(*currency),
-                eight_places(&cash.balance_after)?,
-                eight_places(&btc.balance_after)?,
-            )
-        }
+            ..
+        } => writeln!(
+            out,
+            "Fill {} (credit #{}, decision #{decision_id}, open #{open_id}) at {price}: {} BTC | cost {} USDT | fee #{fee_id}",
+            purchase.contribution_id,
+            purchase.contribution_event_id.0,
+            eight_places(quantity)?,
+            eight_places(purchase_cost)?,
+        ),
         EventKind::Fee {
             fill_id: EventId(fill_id),
             posting_id: EventId(posting_id),
@@ -208,10 +173,9 @@ fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>)
         EventKind::PurchaseUnfilled {
             purchase,
             decision_id: EventId(decision_id),
-            reason,
         } => writeln!(
             out,
-            "{} (credit #{}, decision #{decision_id}) | {reason}",
+            "Unfilled {} (credit #{}, decision #{decision_id}) at end of replay",
             purchase.contribution_id, purchase.contribution_event_id.0,
         ),
     }
@@ -286,29 +250,6 @@ fn asset_name(asset: Asset) -> &'static str {
         Asset::Usdt => "USDT",
         Asset::Btc => "BTC",
     }
-}
-
-fn linked_posting<'a>(by_id: &EventsById<'a>, EventId(id): EventId) -> io::Result<&'a Posting> {
-    let Some(EventKind::Posting { posting }) = by_id.get(&id) else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("missing posting #{id}"),
-        ));
-    };
-    Ok(posting)
-}
-
-fn btc_posting<'a>(by_id: &EventsById<'a>, ids: &[EventId; 3]) -> io::Result<&'a Posting> {
-    for &id in ids {
-        let posting = linked_posting(by_id, id)?;
-        if posting.asset == Asset::Btc {
-            return Ok(posting);
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "fill is missing its BTC posting",
-    ))
 }
 
 fn eight_places(value: &Decimal) -> io::Result<String> {

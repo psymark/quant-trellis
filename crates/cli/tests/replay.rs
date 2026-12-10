@@ -187,15 +187,13 @@ fn json_links_and_postings_reconcile_in_every_fixture() {
                 assert_eq!(related["portfolio"], fill["portfolio"], "{scenario}");
             }
 
-            let posting_ids = fill["posting_ids"].as_array().unwrap();
-            assert_eq!(posting_ids[2], fee["posting_id"], "{scenario}");
             let cost = format!("-{}", fill["purchase_cost"].as_str().unwrap());
             let quantity = fill["quantity"].as_str().unwrap().to_owned();
             let fee_amount = format!("-{}", fee["amount"].as_str().unwrap());
             for (id, cause_id, asset, amount) in [
-                (&posting_ids[0], &fill["id"], "USDT", cost),
-                (&posting_ids[1], &fill["id"], "BTC", quantity),
-                (&posting_ids[2], &fee["id"], "USDT", fee_amount),
+                (&fill["cost_posting_id"], &fill["id"], "USDT", cost),
+                (&fill["btc_posting_id"], &fill["id"], "BTC", quantity),
+                (&fee["posting_id"], &fee["id"], "USDT", fee_amount),
             ] {
                 let posting = event(&trace, id);
                 fields(posting, &[("asset", asset), ("amount", &amount)]);

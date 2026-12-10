@@ -86,7 +86,6 @@
   ],
   "events": [
     {
-      "seq": 1,
       "id": 1,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
@@ -97,7 +96,6 @@
       "posting_id": 2
     },
     {
-      "seq": 2,
       "id": 2,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
@@ -109,7 +107,6 @@
       "cause_id": 1
     },
     {
-      "seq": 3,
       "id": 3,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
@@ -120,7 +117,6 @@
       "posting_id": 4
     },
     {
-      "seq": 4,
       "id": 4,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
@@ -132,7 +128,6 @@
       "cause_id": 3
     },
     {
-      "seq": 5,
       "id": 5,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
@@ -143,7 +138,6 @@
       "posting_id": 6
     },
     {
-      "seq": 6,
       "id": 6,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
@@ -155,7 +149,6 @@
       "cause_id": 5
     },
     {
-      "seq": 7,
       "id": 7,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
@@ -166,7 +159,6 @@
       "posting_id": 8
     },
     {
-      "seq": 8,
       "id": 8,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
@@ -178,7 +170,6 @@
       "cause_id": 7
     },
     {
-      "seq": 9,
       "id": 9,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": null,
@@ -187,7 +178,6 @@
       "open": "10000"
     },
     {
-      "seq": 10,
       "id": 10,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": null,
@@ -196,7 +186,6 @@
       "close": "10000"
     },
     {
-      "seq": 11,
       "id": 11,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -209,7 +198,6 @@
       "observed_close": "10000"
     },
     {
-      "seq": 12,
       "id": 12,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -222,7 +210,6 @@
       "observed_close": "10000"
     },
     {
-      "seq": 13,
       "id": 13,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "drawdown",
@@ -239,7 +226,6 @@
       "trigger_price": "9000.00"
     },
     {
-      "seq": 14,
       "id": 14,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "drawdown",
@@ -256,7 +242,6 @@
       "trigger_price": "9000.00"
     },
     {
-      "seq": 15,
       "id": 15,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": null,
@@ -265,7 +250,6 @@
       "open": "10000"
     },
     {
-      "seq": 16,
       "id": 16,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -278,14 +262,10 @@
       "quantity": "0.01000000",
       "purchase_cost": "100.00000000",
       "fee_id": 17,
-      "posting_ids": [
-        18,
-        19,
-        20
-      ]
+      "cost_posting_id": 18,
+      "btc_posting_id": 19
     },
     {
-      "seq": 17,
       "id": 17,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -296,7 +276,6 @@
       "currency": "USDT"
     },
     {
-      "seq": 18,
       "id": 18,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -308,7 +287,6 @@
       "cause_id": 16
     },
     {
-      "seq": 19,
       "id": 19,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -320,7 +298,6 @@
       "cause_id": 16
     },
     {
-      "seq": 20,
       "id": 20,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -332,7 +309,6 @@
       "cause_id": 17
     },
     {
-      "seq": 21,
       "id": 21,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -345,14 +321,10 @@
       "quantity": "0.01000000",
       "purchase_cost": "100.00000000",
       "fee_id": 22,
-      "posting_ids": [
-        23,
-        24,
-        25
-      ]
+      "cost_posting_id": 23,
+      "btc_posting_id": 24
     },
     {
-      "seq": 22,
       "id": 22,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -363,7 +335,6 @@
       "currency": "USDT"
     },
     {
-      "seq": 23,
       "id": 23,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -375,7 +346,6 @@
       "cause_id": 21
     },
     {
-      "seq": 24,
       "id": 24,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -387,7 +357,6 @@
       "cause_id": 21
     },
     {
-      "seq": 25,
       "id": 25,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
@@ -399,7 +368,6 @@
       "cause_id": 22
     },
     {
-      "seq": 26,
       "id": 26,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": null,
@@ -408,7 +376,6 @@
       "close": "9000"
     },
     {
-      "seq": 27,
       "id": 27,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -425,7 +392,6 @@
       "trigger_price": "9000.00"
     },
     {
-      "seq": 28,
       "id": 28,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -442,7 +408,6 @@
       "trigger_price": "9000.00"
     },
     {
-      "seq": 29,
       "id": 29,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": null,
@@ -451,7 +416,6 @@
       "open": "9200"
     },
     {
-      "seq": 30,
       "id": 30,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -464,14 +428,10 @@
       "quantity": "0.01086956",
       "purchase_cost": "99.99995200",
       "fee_id": 31,
-      "posting_ids": [
-        32,
-        33,
-        34
-      ]
+      "cost_posting_id": 32,
+      "btc_posting_id": 33
     },
     {
-      "seq": 31,
       "id": 31,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -482,7 +442,6 @@
       "currency": "USDT"
     },
     {
-      "seq": 32,
       "id": 32,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -494,7 +453,6 @@
       "cause_id": 30
     },
     {
-      "seq": 33,
       "id": 33,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -506,7 +464,6 @@
       "cause_id": 30
     },
     {
-      "seq": 34,
       "id": 34,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -518,7 +475,6 @@
       "cause_id": 31
     },
     {
-      "seq": 35,
       "id": 35,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -531,14 +487,10 @@
       "quantity": "0.01086956",
       "purchase_cost": "99.99995200",
       "fee_id": 36,
-      "posting_ids": [
-        37,
-        38,
-        39
-      ]
+      "cost_posting_id": 37,
+      "btc_posting_id": 38
     },
     {
-      "seq": 36,
       "id": 36,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -549,7 +501,6 @@
       "currency": "USDT"
     },
     {
-      "seq": 37,
       "id": 37,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -561,7 +512,6 @@
       "cause_id": 35
     },
     {
-      "seq": 38,
       "id": 38,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -573,7 +523,6 @@
       "cause_id": 35
     },
     {
-      "seq": 39,
       "id": 39,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
@@ -585,7 +534,6 @@
       "cause_id": 36
     },
     {
-      "seq": 40,
       "id": 40,
       "time": "2026-01-04T00:00:00Z",
       "portfolio": null,

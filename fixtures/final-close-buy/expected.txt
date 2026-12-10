@@ -20,7 +20,7 @@ Valuation price: final candle close
   #7  [scheduled] buy c1 (credit #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
   #8  [drawdown] wait c1 (credit #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
   #9  [market] Candle B open 10000
-  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
+  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee #11
   #11 [scheduled] Fee 1.00000000 USDT | fill #10 | posting #14
   #12 [scheduled] Posting -100.00000000 USDT | fill #10 | balance 10.00000000 USDT
   #13 [scheduled] Posting 0.01000000 BTC | fill #10 | balance 0.01000000 BTC
@@ -34,7 +34,7 @@ Valuation price: final candle close
 2026-01-04T00:00:00Z
   #18 [market] Candle C close 9000
   #19 [drawdown] buy c1 (credit #3, close #18) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
-  #20 [drawdown] c1 (credit #3, decision #19) | Unfilled at end of replay.
+  #20 [drawdown] Unfilled c1 (credit #3, decision #19) at end of replay
 
 Final valuation
   [scheduled] 9.00000000 USDT cash + 0.01000000 BTC x 9000 USDT/BTC = 99.00000000 USDT equity
