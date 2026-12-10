@@ -1,7 +1,6 @@
-//! Exact decimal arithmetic and trace formatting.
+//! Exact decimal arithmetic at the posting precision of eight places.
 
 use rust_decimal::Decimal;
-use serde::{Serializer, ser};
 
 pub(crate) const POSTING_PLACES: u32 = 8;
 #[allow(
@@ -61,6 +60,19 @@ fn from_units(mut units: i128, mut places: u32) -> Option<Decimal> {
 
 pub(crate) fn has_posting_precision(value: Decimal) -> bool {
     posting_units(value).is_some()
+}
+
+/// Name `field` in the error if `value` needs more than eight places.
+pub(crate) fn check_posting_precision(field: &str, value: Decimal) -> Result<(), String> {
+    if has_posting_precision(value) {
+        Ok(())
+    } else {
+        Err(too_many_places(field))
+    }
+}
+
+pub(crate) fn too_many_places(field: &str) -> String {
+    format!("{field} must have at most {POSTING_PLACES} decimal places")
 }
 
 pub(crate) fn add_postings(left: Decimal, right: Decimal) -> Option<Decimal> {
@@ -162,13 +174,6 @@ impl DecimalProduct {
     }
 }
 
-pub(crate) fn write_decimal<S: Serializer>(
-    value: &Decimal,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(value)
-}
-
 /// Format a USDT amount or BTC quantity with exactly eight decimal places.
 /// Returns `None` if formatting at that precision would change the value.
 pub fn format_eight_places(value: Decimal) -> Option<String> {
@@ -179,16 +184,6 @@ pub fn format_eight_places(value: Decimal) -> Option<String> {
     let whole = magnitude.checked_div(per_whole)?;
     let fraction = magnitude.checked_rem(per_whole)?;
     Some(format!("{sign}{whole}.{fraction:08}"))
-}
-
-pub(crate) fn write_posting<S: Serializer>(
-    value: &Decimal,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let formatted = format_eight_places(*value).ok_or_else(|| {
-        ser::Error::custom("posting cannot be formatted exactly at 8 decimal places")
-    })?;
-    serializer.serialize_str(&formatted)
 }
 
 #[cfg(test)]
