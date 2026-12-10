@@ -29,14 +29,19 @@ lossy_float_literal = "deny"
 
 # Overflow, underflow and division by zero must become typed errors.
 # Use checked_*, or wrapping_* / saturating_* where that is the intent.
+# These lints see operators only; clippy.toml disallows the method calls
+# (pow, abs, sum, product) that overflow the same way.
 arithmetic_side_effects = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
 
-# Return errors instead of panicking. clippy.toml allows these in tests.
+# Return errors instead of panicking. clippy.toml allows unwrap and expect
+# in tests. unreachable! stays allowed for invariants that validation
+# already guarantees.
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
 
 # Libraries return data and the binary prints it. A binary crate allows
 # print_stdout and print_stderr at its root.
