@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, de};
 
 use crate::{
     ReplayError,
-    arithmetic::has_posting_precision,
+    arithmetic::check_posting_precision,
     input::{read_decimal, read_timestamp},
 };
 
@@ -20,8 +20,7 @@ pub struct CandleFile {
     pub candles: Vec<Candle>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(try_from = "CandleInput")]
+#[derive(Debug, Clone)]
 pub struct Candle {
     pub label: Option<String>,
     pub open_time: Timestamp,
@@ -41,11 +40,10 @@ struct CandleInput {
 }
 
 impl CandleInput {
-    fn into_candle(self, index: Option<usize>) -> Result<Candle, String> {
-        let subject = match (&self.label, index) {
-            (Some(label), _) => format!("candle {label}"),
-            (None, Some(index)) => format!("candle {index}"),
-            (None, None) => "candle".into(),
+    fn into_candle(self, index: usize) -> Result<Candle, String> {
+        let subject = match &self.label {
+            Some(label) => format!("candle {label}"),
+            None => format!("candle {index}"),
         };
         Ok(Candle {
             label: self.label,
@@ -57,19 +55,11 @@ impl CandleInput {
     }
 }
 
-impl TryFrom<CandleInput> for Candle {
-    type Error = String;
-
-    fn try_from(input: CandleInput) -> Result<Self, Self::Error> {
-        input.into_candle(None)
-    }
-}
-
 fn read_candles<'de, D: Deserializer<'de>>(source: D) -> Result<Vec<Candle>, D::Error> {
     Vec::<CandleInput>::deserialize(source)?
         .into_iter()
         .enumerate()
-        .map(|(index, candle)| candle.into_candle(Some(index)).map_err(de::Error::custom))
+        .map(|(index, candle)| candle.into_candle(index).map_err(de::Error::custom))
         .collect()
 }
 
@@ -103,11 +93,7 @@ impl CandleFile {
                 return Err(error("open and close prices must be positive"));
             }
             for (field, price) in [("open", candle.open), ("close", candle.close)] {
-                if !has_posting_precision(price) {
-                    return Err(error(&format!(
-                        "{field} must have at most 8 decimal places"
-                    )));
-                }
+                check_posting_precision(field, price).map_err(|message| error(&message))?;
             }
             previous_close = Some(candle.close_time);
         }

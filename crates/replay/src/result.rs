@@ -2,9 +2,9 @@
 
 use jiff::Timestamp;
 use rust_decimal::Decimal;
-use serde::{Serialize, Serializer};
+use serde::{Serialize, Serializer, ser};
 
-use crate::arithmetic::{write_decimal, write_posting};
+use crate::arithmetic::format_eight_places;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ReplayResult {
@@ -41,17 +41,6 @@ pub struct ResultSettings {
 pub enum StrategyId {
     Scheduled,
     Drawdown,
-}
-
-impl StrategyId {
-    pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::Scheduled => {
-                "Request a buy at the first eligible candle close for a fill at the next open."
-            }
-            Self::Drawdown => "Wait for a close at or below the drawdown trigger.",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -283,6 +272,18 @@ pub fn format_timestamp(time: Timestamp) -> String {
     } else {
         format!("{time:.9}")
     }
+}
+
+fn write_decimal<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
+}
+
+/// Write a USDT amount or BTC quantity with exactly eight decimal places.
+fn write_posting<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
+    let formatted = format_eight_places(*value).ok_or_else(|| {
+        ser::Error::custom("posting cannot be formatted exactly at 8 decimal places")
+    })?;
+    serializer.serialize_str(&formatted)
 }
 
 fn write_timestamp<S: Serializer>(time: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
