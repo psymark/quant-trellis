@@ -190,3 +190,6 @@ pub(crate) fn write_posting<S: Serializer>(
     })?;
     serializer.serialize_str(&formatted)
 }
+
+#[cfg(test)]
+mod tests;
