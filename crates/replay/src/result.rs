@@ -1,8 +1,8 @@
 //! The public replay trace. Event links use the same IDs as the events array.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::arithmetic::{write_decimal, write_posting};
 
@@ -62,7 +62,8 @@ pub struct EventId(pub usize);
 pub struct Event {
     pub seq: usize,
     pub id: EventId,
-    pub time: DateTime<Utc>,
+    #[serde(serialize_with = "write_timestamp")]
+    pub time: Timestamp,
     pub portfolio: Option<StrategyId>,
     #[serde(flatten)]
     pub kind: EventKind,
@@ -226,7 +227,8 @@ pub struct PortfolioSummary {
     pub btc: Decimal,
     #[serde(serialize_with = "write_decimal")]
     pub final_close_price: Decimal,
-    pub final_close_time: DateTime<Utc>,
+    #[serde(serialize_with = "write_timestamp")]
+    pub final_close_time: Timestamp,
     #[serde(serialize_with = "write_posting")]
     pub btc_value: Decimal,
     #[serde(serialize_with = "write_posting")]
@@ -266,4 +268,23 @@ pub enum PurchaseOutcome {
     WaitingAtEndOfReplay {
         last_decision_id: Option<EventId>,
     },
+}
+
+/// Format a timestamp as RFC 3339 in UTC with 0, 3, 6 or 9 fractional-second
+/// digits, the fewest that show it exactly.
+pub fn format_timestamp(time: Timestamp) -> String {
+    let nanos = time.subsec_nanosecond().unsigned_abs();
+    if nanos == 0 {
+        format!("{time:.0}")
+    } else if nanos.is_multiple_of(1_000_000) {
+        format!("{time:.3}")
+    } else if nanos.is_multiple_of(1_000) {
+        format!("{time:.6}")
+    } else {
+        format!("{time:.9}")
+    }
+}
+
+fn write_timestamp<S: Serializer>(time: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&format_timestamp(*time))
 }

@@ -15,7 +15,7 @@ The replay compares two independent simulated BTC/USDT portfolios using the same
 
 ## Limits
 
-Use JSON strings for amounts, purchase budgets, and prices. The replay rejects JSON numbers for those fields, unknown fields anywhere in the input, nonzero digits beyond eight decimal places, and nonzero fractional-second digits beyond the ninth in RFC 3339 timestamps. Trailing zeros are accepted.
+Use JSON strings for amounts, purchase budgets, and prices. The replay rejects JSON numbers for those fields, unknown fields anywhere in the input, nonzero digits beyond eight decimal places, nonzero fractional-second digits beyond the ninth in RFC 3339 timestamps, and leap seconds. Trailing zeros are accepted. Timestamps must use the RFC 3339 form, such as `2026-01-01T00:00:00Z` or `2026-01-01T02:00:00+02:00`.
 
 The practical ceiling for USDT amounts at full eight-place precision is about 7.9 × 10^20 USDT. Larger amounts can fit when they need fewer decimal places. If a calculation cannot preserve the required precision, the replay stops with an error naming the step.
 
