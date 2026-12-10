@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::{Serialize, Serializer, ser};
 
-use crate::arithmetic::format_eight_places;
+use crate::arithmetic::{POSTING_PLACES, format_eight_places};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ReplayResult {
@@ -18,13 +18,21 @@ pub struct ReplayResult {
     pub events: Vec<Event>,
 }
 
+/// The settings the replay ran with.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ResultSettings {
     #[serde(serialize_with = "write_decimal")]
     pub fee_rate: Decimal,
-    pub fee_currency: Asset,
     #[serde(serialize_with = "write_decimal")]
     pub drawdown_threshold: Decimal,
+    pub rules: ReplayRules,
+}
+
+/// The fixed rules of this replay, described for readers. They do not
+/// change between runs.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ReplayRules {
+    pub fee_currency: Asset,
     pub btc_decimal_places: u32,
     pub btc_rounding: &'static str,
     pub usdt_decimal_places: u32,
@@ -34,6 +42,21 @@ pub struct ResultSettings {
     pub fee_basis: &'static str,
     pub drawdown_peak: &'static str,
     pub valuation_price: &'static str,
+}
+
+impl ReplayRules {
+    pub(crate) const CURRENT: Self = Self {
+        fee_currency: Asset::Usdt,
+        btc_decimal_places: POSTING_PLACES,
+        btc_rounding: "down",
+        usdt_decimal_places: POSTING_PLACES,
+        usdt_rounding: "half up",
+        fill_timing: "next candle open",
+        sizing: "floor(purchase_budget / open) to 8 BTC places",
+        fee_basis: "fee_rate x rounded purchase_cost",
+        drawdown_peak: "highest close since replay start, including the current close",
+        valuation_price: "final candle close",
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

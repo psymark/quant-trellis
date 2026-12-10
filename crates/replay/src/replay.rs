@@ -8,13 +8,13 @@ use rust_decimal::Decimal;
 
 use crate::{
     Candle, CandleFile, Contribution, ContributionFile,
-    arithmetic::{POSTING_PLACES, add_postings, check_posting_precision, round_usdt},
+    arithmetic::{add_postings, check_posting_precision, round_usdt},
     execution::{FillAttempt, Trade, attempt_fill},
     ledger::Ledger,
     result::{
         Asset, DecisionAction, Event, EventId, EventKind, PlannedPurchaseSummary, PortfolioResult,
         PortfolioSummary, PostingCause, PurchaseLinks, PurchaseOutcome, RejectionReason,
-        ReplayResult, ResultSettings, StrategyId,
+        ReplayResult, ReplayRules, ResultSettings, StrategyId,
     },
     strategy::{Drawdown, Scheduled, Strategy},
 };
@@ -143,17 +143,8 @@ pub fn replay(
         instrument: market.instrument.clone(),
         settings: ResultSettings {
             fee_rate: settings.fee_rate,
-            fee_currency: Asset::Usdt,
             drawdown_threshold: settings.drawdown_threshold,
-            btc_decimal_places: POSTING_PLACES,
-            btc_rounding: "down",
-            usdt_decimal_places: POSTING_PLACES,
-            usdt_rounding: "half up",
-            fill_timing: "next candle open",
-            sizing: "floor(purchase_budget / open) to 8 BTC places",
-            fee_basis: "fee_rate x rounded purchase_cost",
-            drawdown_peak: "highest close since replay start, including the current close",
-            valuation_price: "final candle close",
+            rules: ReplayRules::CURRENT,
         },
         portfolios: [
             scheduled.into_result(final_candle)?,
