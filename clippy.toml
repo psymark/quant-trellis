@@ -3,6 +3,9 @@ allow-expect-in-tests = true
 allow-print-in-tests = true
 allow-panic-in-tests = true
 
+# Negating a Decimal flips its sign and cannot overflow.
+arithmetic-side-effects-allowed-unary = ["rust_decimal::Decimal"]
+
 # The workspace lints catch operators and casts. These lists catch the
 # method calls and types that bypass them.
 disallowed-types = [

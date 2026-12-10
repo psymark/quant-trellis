@@ -123,7 +123,7 @@ pub fn replay(
                 close: candle.close,
             },
         );
-        let final_close = index + 1 == market.candles.len();
+        let final_close = market.candles.len().checked_sub(1) == Some(index);
         for portfolio in &mut portfolios {
             portfolio.decide_at_close(candle, close_id, final_close, &mut trace)?;
         }
@@ -301,7 +301,7 @@ impl Portfolio {
             let available = self.ledger.cash;
             let attempt = attempt_fill(purchase.budget, candle.open, available, fee_rate)?;
             let outcome = match attempt {
-                FillAttempt::Filled(trade) => {
+                FillAttempt::Filled(filled) => {
                     let [
                         fill_id,
                         fee_id,
@@ -311,15 +311,15 @@ impl Portfolio {
                     ] = trace.next_ids();
                     let cost_posting =
                         self.ledger
-                            .post(Asset::Usdt, -trade.cost, PostingCause::Fill(fill_id))?;
+                            .post(Asset::Usdt, -filled.cost, PostingCause::Fill(fill_id))?;
                     let btc_posting = self.ledger.post(
                         Asset::Btc,
-                        trade.quantity,
+                        filled.quantity,
                         PostingCause::Fill(fill_id),
                     )?;
                     let fee_posting =
                         self.ledger
-                            .post(Asset::Usdt, -trade.fee, PostingCause::Fee(fee_id))?;
+                            .post(Asset::Usdt, -filled.fee, PostingCause::Fee(fee_id))?;
                     trace.portfolio(
                         time,
                         id,
@@ -328,8 +328,8 @@ impl Portfolio {
                             decision_id,
                             candle_opened_id: open_id,
                             price: candle.open,
-                            quantity: trade.quantity,
-                            purchase_cost: trade.cost,
+                            quantity: filled.quantity,
+                            purchase_cost: filled.cost,
                             fee_id,
                             posting_ids: [cost_posting_id, btc_posting_id, fee_posting_id],
                         },
@@ -340,7 +340,7 @@ impl Portfolio {
                         EventKind::Fee {
                             fill_id,
                             posting_id: fee_posting_id,
-                            amount: trade.fee,
+                            amount: filled.fee,
                             currency: Asset::Usdt,
                         },
                     );
@@ -354,7 +354,7 @@ impl Portfolio {
                 }
                 FillAttempt::Rejected {
                     reason,
-                    trade,
+                    trade: attempted,
                     required,
                 } => {
                     let rejection_id = trace.portfolio(
@@ -365,9 +365,9 @@ impl Portfolio {
                             decision_id,
                             candle_opened_id: open_id,
                             reason,
-                            quantity: trade.quantity,
-                            purchase_cost: trade.cost,
-                            fee: trade.fee,
+                            quantity: attempted.quantity,
+                            purchase_cost: attempted.cost,
+                            fee: attempted.fee,
                             required,
                             available,
                         },
@@ -419,6 +419,10 @@ struct Trace {
 impl Trace {
     // Each event ID is its one-based sequence number. A group of related
     // events can refer to one another before appending the group to the trace.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "a Vec holds at most isize::MAX events, so len + N + 1 fits in usize"
+    )]
     fn next_ids<const N: usize>(&self) -> [EventId; N] {
         std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
     }
