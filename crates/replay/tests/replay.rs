@@ -1213,6 +1213,84 @@ fn timestamps_must_be_rfc_3339() {
 }
 
 #[test]
+fn timestamp_offsets_must_be_valid_clock_offsets() {
+    for value in [
+        "2026-01-01T23:00:00+24:00",
+        "2026-01-01T23:00:00-24:00",
+        "2026-01-01T23:00:00+25:59",
+        "2026-01-01T23:00:00+00:60",
+        "2026-01-01T23:00:00+0a:00",
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open_time"] = json!(value);
+        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "candle A: open_time is not an RFC 3339 timestamp",
+            "{value}"
+        );
+    }
+    for (value, expected) in [
+        ("2026-01-01T23:59:00+23:59", "2026-01-01T00:00:00Z"),
+        ("2025-12-31T00:01:00-23:59", "2026-01-01T00:00:00Z"),
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open_time"] = json!(value);
+        let market = serde_json::from_value::<CandleFile>(market).unwrap();
+        assert_eq!(market.candles[0].open_time, time(expected), "{value}");
+    }
+}
+
+#[test]
+fn decimals_must_be_plain_ascii_digits() {
+    for value in [
+        "1_10",
+        "110_",
+        "1__10",
+        "_110",
+        "+110",
+        ".5",
+        "110.",
+        "-",
+        "",
+        "1e3",
+        "1E3",
+        " 110",
+        "110 ",
+        "1.2.3",
+        "0x10",
+        "１１０",
+        "--110",
+        "NaN",
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open"] = json!(value);
+        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "candle A: open cannot be read as an exact decimal",
+            "{value:?}"
+        );
+    }
+    for (value, expected) in [
+        ("0010000", dec!(10000)),
+        ("10000.5", dec!(10000.5)),
+        ("-0.5", dec!(-0.5)),
+        ("79228162514264337593543950335", Decimal::MAX),
+    ] {
+        let (mut market, _) = json_inputs();
+        market["candles"][0]["open"] = json!(value);
+        let market = serde_json::from_value::<CandleFile>(market).unwrap();
+        assert_eq!(market.candles[0].open, expected, "{value}");
+    }
+    // The written scale is kept when it fits, and it is printed as written.
+    let (mut market, _) = json_inputs();
+    market["candles"][0]["open"] = json!("10000.000");
+    let market = serde_json::from_value::<CandleFile>(market).unwrap();
+    assert_eq!(market.candles[0].open.to_string(), "10000.000");
+}
+
+#[test]
 fn leap_seconds_are_rejected_instead_of_moved() {
     let (_, mut schedule) = json_inputs();
     schedule["contributions"][0]["time"] = json!("2025-12-31T23:59:60Z");
