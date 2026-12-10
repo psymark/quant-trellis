@@ -6,17 +6,19 @@
   "instrument": "BTC/USDT",
   "settings": {
     "fee_rate": "0.01",
-    "fee_currency": "USDT",
     "drawdown_threshold": "0.10",
-    "btc_decimal_places": 8,
-    "btc_rounding": "down",
-    "usdt_decimal_places": 8,
-    "usdt_rounding": "half up",
-    "fill_timing": "next candle open",
-    "sizing": "floor(purchase_budget / open) to 8 BTC places",
-    "fee_basis": "fee_rate x rounded purchase_cost",
-    "drawdown_peak": "highest close since replay start, including the current close",
-    "valuation_price": "final candle close"
+    "rules": {
+      "fee_currency": "USDT",
+      "btc_decimal_places": 8,
+      "btc_rounding": "down",
+      "usdt_decimal_places": 8,
+      "usdt_rounding": "half up",
+      "fill_timing": "next candle open",
+      "sizing": "floor(purchase_budget / open) to 8 BTC places",
+      "fee_basis": "fee_rate x rounded purchase_cost",
+      "drawdown_peak": "highest close since replay start, including the current close",
+      "valuation_price": "final candle close"
+    }
   },
   "portfolios": [
     {

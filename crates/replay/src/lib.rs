@@ -31,6 +31,6 @@ pub use replay::{ReplayError, ReplaySettings, replay};
 pub use result::{
     Asset, DecisionAction, DrawdownObservation, Event, EventId, EventKind, PlannedPurchaseSummary,
     PortfolioResult, PortfolioSummary, Posting, PostingCause, PurchaseLinks, PurchaseOutcome,
-    RejectionReason, ReplayResult, ResultSettings, StrategyId, format_timestamp,
+    RejectionReason, ReplayResult, ReplayRules, ResultSettings, StrategyId, format_timestamp,
 };
 pub use schedule::{Contribution, ContributionFile};

@@ -57,7 +57,7 @@ Final valuation
 
 ## Read the JSON
 
-The `settings` object includes `sizing` (budget divided by the open, rounded down), `fee_basis` (fee rate times the rounded purchase cost), `drawdown_peak` (highest close so far, including the current close), and `valuation_price` (final candle close). The text header shows the same settings. The scheduled strategy's `description` distinguishes the request at the first eligible close from the fill at the next open.
+The `settings` object holds the two inputs that can vary, `fee_rate` and `drawdown_threshold`. Its nested `rules` object describes the fixed rules, including `sizing` (budget divided by the open, rounded down), `fee_basis` (fee rate times the rounded purchase cost), `drawdown_peak` (highest close so far, including the current close), and `valuation_price` (final candle close). The text header shows the same settings and rules. The scheduled strategy's `description` distinguishes the request at the first eligible close from the fill at the next open.
 
 Read `events` in array order. Each numeric `id` is the event's one-based position in that array, and every `*_id` link uses it. Use `portfolio` to identify each strategy's events. The shared market events, `candle_opened` and `candle_closed`, have a null portfolio. The other kinds are `contribution_credited`, `decision`, `fill`, `fee`, `posting`, `purchase_rejected`, and `purchase_unfilled`. Financial values are strings that you can read with a decimal parser.
 

@@ -10,6 +10,7 @@ use trellis_replay::{
 
 pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     let settings = &trace.settings;
+    let rules = &settings.rules;
     writeln!(out, "{} offline replay", trace.instrument)?;
     writeln!(out, "Candles: {} ({})", trace.candle_label, trace.source)?;
     writeln!(out, "Contributions: {}", trace.contribution_label)?;
@@ -17,22 +18,22 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
         out,
         "Fee rate {} ({}) | drawdown threshold {} | fills at {}",
         settings.fee_rate,
-        asset_name(settings.fee_currency),
+        asset_name(rules.fee_currency),
         settings.drawdown_threshold,
-        settings.fill_timing,
+        rules.fill_timing,
     )?;
     writeln!(
         out,
         "Rounding: BTC {} to {} places, USDT {} to {} places",
-        settings.btc_rounding,
-        settings.btc_decimal_places,
-        settings.usdt_rounding,
-        settings.usdt_decimal_places,
+        rules.btc_rounding,
+        rules.btc_decimal_places,
+        rules.usdt_rounding,
+        rules.usdt_decimal_places,
     )?;
-    writeln!(out, "Sizing: {}", settings.sizing)?;
-    writeln!(out, "Fee basis: {}", settings.fee_basis)?;
-    writeln!(out, "Drawdown peak: {}", settings.drawdown_peak)?;
-    writeln!(out, "Valuation price: {}", settings.valuation_price)?;
+    writeln!(out, "Sizing: {}", rules.sizing)?;
+    writeln!(out, "Fee basis: {}", rules.fee_basis)?;
+    writeln!(out, "Drawdown peak: {}", rules.drawdown_peak)?;
+    writeln!(out, "Valuation price: {}", rules.valuation_price)?;
 
     let mut previous_time = None;
     for event in &trace.events {
