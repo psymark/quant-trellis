@@ -15,6 +15,17 @@ pub(crate) trait Strategy {
     fn decide(&self, candle: &Candle) -> Result<Decision, ReplayError>;
 }
 
+impl StrategyId {
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Scheduled => {
+                "Request a buy at the first eligible candle close for a fill at the next open."
+            }
+            Self::Drawdown => "Wait for a close at or below the drawdown trigger.",
+        }
+    }
+}
+
 pub(crate) struct Decision {
     pub action: DecisionAction,
     pub reason: &'static str,

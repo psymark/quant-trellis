@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use rust_decimal::Decimal;
 
-use crate::arithmetic::POSTING_PLACES;
+use crate::arithmetic::{POSTING_PLACES, too_many_places};
 
 /// The most digits a `Decimal` coefficient can have.
 const MAX_DIGITS: usize = 29;
@@ -28,9 +28,7 @@ pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<De
     }
     let significant = fraction.trim_end_matches('0');
     if significant.len() > POSTING_PLACES as usize {
-        return Err(format!(
-            "{subject}: {field} must have at most {POSTING_PLACES} decimal places"
-        ));
+        return Err(format!("{subject}: {}", too_many_places(field)));
     }
     // Bounding the digits also bounds the work on long zero padding.
     let whole = whole.trim_start_matches('0');
