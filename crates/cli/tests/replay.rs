@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects
+)]
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,7 +62,7 @@ fn stdout(output: Output) -> Vec<u8> {
         "{}",
         String::from_utf8_lossy(&output.stderr),
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     output.stdout
 }
 
@@ -788,7 +795,7 @@ fn assert_error(input: &TempInput, messages: &[&str]) {
     let output = input.run("json");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(output.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert!(stderr.contains(input.path.to_str().unwrap()), "{stderr}");
     for message in messages {

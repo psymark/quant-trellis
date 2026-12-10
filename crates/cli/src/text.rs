@@ -64,6 +64,10 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one flat arm per event kind reads best as a single exhaustive match"
+)]
 fn render_event(out: &mut impl Write, event: &EventKind, by_id: &EventsById<'_>) -> io::Result<()> {
     match event {
         EventKind::ContributionCredited {

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects
+)]
+
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
@@ -235,7 +242,7 @@ fn walkthrough_explains_both_decisions_and_reconciles_exact_values() {
             (why.peak, why.drawdown, why.threshold, why.trigger_price),
             (dec!(10000), expected_drawdown, dec!(0.10), dec!(9000))
         );
-        assert!(!reason.is_empty());
+        assert_ne!(*reason, "");
     }
     let drawdown_fills = fills(&result, StrategyId::Drawdown);
     assert_eq!(drawdown_fills.len(), 1);
@@ -337,7 +344,7 @@ fn final_close_buy_is_unfilled_and_scheduled_marks_at_that_close() {
         decision_id: linked, ..
     } if linked == decision_id)
     );
-    assert!(fills(&result, StrategyId::Drawdown).is_empty());
+    assert_eq!(fills(&result, StrategyId::Drawdown), Vec::<&Event>::new());
     assert_summary(&result.portfolios[0].summary, dec!(9), dec!(0.01), dec!(99));
     assert_fill(
         &result,
@@ -653,7 +660,7 @@ fn zero_sized_purchase_has_a_final_rejection() {
         reason: RejectionReason::ZeroQuantity, required, available, ..
     } if required == Decimal::ZERO && available == dec!(110))
     );
-    assert!(fills(&result, StrategyId::Scheduled).is_empty());
+    assert_eq!(fills(&result, StrategyId::Scheduled), Vec::<&Event>::new());
 }
 
 #[test]
@@ -829,8 +836,18 @@ fn json_inputs_and_result_round_trip_with_decimal_strings() {
     assert_eq!(drawdown_fill["price"], "9200");
     assert_eq!(drawdown_fill["quantity"], "0.01086956");
     assert_eq!(drawdown_fill["purchase_cost"], "99.99995200");
-    let fee = &events[drawdown_fill["fee_id"].as_u64().unwrap() as usize - 1];
-    let fee_posting = &events[fee["posting_id"].as_u64().unwrap() as usize - 1];
+    let fee = &events[drawdown_fill["fee_id"]
+        .as_u64()
+        .map(usize::try_from)
+        .unwrap()
+        .unwrap()
+        - 1];
+    let fee_posting = &events[fee["posting_id"]
+        .as_u64()
+        .map(usize::try_from)
+        .unwrap()
+        .unwrap()
+        - 1];
     assert_eq!(fee["fill_id"], drawdown_fill["id"]);
     assert_eq!(fee["amount"], "0.99999952");
     assert_eq!(fee_posting["cause"], "fee");
@@ -948,7 +965,7 @@ fn a_fraction_below_one_satoshi_rounds_down() {
     schedule.contributions[0].purchase_budget = dec!(9.99999999);
     market.candles[1].open = dec!(1000000000);
     let result = run(&market, &schedule);
-    assert!(fills(&result, StrategyId::Scheduled).is_empty());
+    assert_eq!(fills(&result, StrategyId::Scheduled), Vec::<&Event>::new());
     assert!(matches!(
         &matching_events(&result, StrategyId::Scheduled, |kind| matches!(
             kind,

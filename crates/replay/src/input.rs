@@ -54,7 +54,7 @@ pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<De
 fn normalize_decimal_padding(sign: &str, whole: &str, fraction: &str) -> Option<String> {
     let whole = whole.trim_start_matches('0');
     let fraction = fraction.trim_end_matches('0');
-    if whole.len() + fraction.len() > MAX_DIGITS {
+    if whole.len().saturating_add(fraction.len()) > MAX_DIGITS {
         return None;
     }
     let whole = if whole.is_empty() { "0" } else { whole };
