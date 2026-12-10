@@ -1,0 +1,363 @@
+{
+  "schema": "quant-trellis.replay.v1",
+  "candle_label": "Future price change: candle C opens at 9400 USDT/BTC",
+  "contribution_label": "Future price change: one 110 USDT contribution with a 100 USDT purchase budget",
+  "source": "synthetic",
+  "instrument": "BTC/USDT",
+  "settings": {
+    "fee_rate": "0.01",
+    "fee_currency": "USDT",
+    "drawdown_threshold": "0.10",
+    "btc_decimal_places": 8,
+    "btc_rounding": "down",
+    "usdt_decimal_places": 8,
+    "usdt_rounding": "half up",
+    "fill_timing": "next candle open",
+    "sizing": "floor(purchase_budget / open) to 8 BTC places",
+    "fee_basis": "fee_rate x rounded purchase_cost",
+    "drawdown_peak": "highest close since replay start, including the current close",
+    "valuation_price": "final candle close"
+  },
+  "portfolios": [
+    {
+      "strategy": "scheduled",
+      "description": "Request a buy at the first eligible candle close for a fill at the next open.",
+      "summary": {
+        "cash": "9.00000000",
+        "btc": "0.01000000",
+        "final_close_price": "12000",
+        "final_close_time": "2026-01-04T00:00:00Z",
+        "btc_value": "120.00000000",
+        "equity": "129.00000000",
+        "total_contributed": "110.00000000",
+        "total_fees": "1.00000000",
+        "planned_purchases": [
+          {
+            "planned_purchase_id": "purchase-1",
+            "contribution_id": "c1",
+            "contribution_event_id": 1,
+            "purchase_budget": "100.00000000",
+            "outcome": "filled",
+            "decision_id": 7,
+            "fill_id": 10
+          }
+        ]
+      }
+    },
+    {
+      "strategy": "drawdown",
+      "description": "Wait for a close at or below the drawdown trigger.",
+      "summary": {
+        "cash": "9.00007474",
+        "btc": "0.01063829",
+        "final_close_price": "12000",
+        "final_close_time": "2026-01-04T00:00:00Z",
+        "btc_value": "127.65948000",
+        "equity": "136.65955474",
+        "total_contributed": "110.00000000",
+        "total_fees": "0.99999926",
+        "planned_purchases": [
+          {
+            "planned_purchase_id": "purchase-3",
+            "contribution_id": "c1",
+            "contribution_event_id": 3,
+            "purchase_budget": "100.00000000",
+            "outcome": "filled",
+            "decision_id": 16,
+            "fill_id": 18
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "id": 1,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "contribution_credited",
+      "contribution_id": "c1",
+      "planned_purchase_id": "purchase-1",
+      "amount": "110.00000000",
+      "purchase_budget": "100.00000000",
+      "posting_id": 2
+    },
+    {
+      "seq": 2,
+      "id": 2,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "balance_after": "110.00000000",
+      "cause": "contribution",
+      "cause_id": 1
+    },
+    {
+      "seq": 3,
+      "id": 3,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "contribution_credited",
+      "contribution_id": "c1",
+      "planned_purchase_id": "purchase-3",
+      "amount": "110.00000000",
+      "purchase_budget": "100.00000000",
+      "posting_id": 4
+    },
+    {
+      "seq": 4,
+      "id": 4,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "balance_after": "110.00000000",
+      "cause": "contribution",
+      "cause_id": 3
+    },
+    {
+      "seq": 5,
+      "id": 5,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_opened",
+      "candle": "A",
+      "open": "10000"
+    },
+    {
+      "seq": 6,
+      "id": 6,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_closed",
+      "candle": "A",
+      "close": "10000"
+    },
+    {
+      "seq": 7,
+      "id": 7,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "decision",
+      "planned_purchase_id": "purchase-1",
+      "contribution_id": "c1",
+      "contribution_event_id": 1,
+      "candle_closed_id": 6,
+      "action": "buy",
+      "reason": "This is the first eligible candle close for the scheduled purchase.",
+      "observed_close": "10000"
+    },
+    {
+      "seq": 8,
+      "id": 8,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "decision",
+      "planned_purchase_id": "purchase-3",
+      "contribution_id": "c1",
+      "contribution_event_id": 3,
+      "candle_closed_id": 6,
+      "action": "wait",
+      "reason": "The close is above the drawdown trigger price.",
+      "observed_close": "10000",
+      "peak": "10000",
+      "drawdown": "0.00000000",
+      "threshold": "0.10",
+      "trigger_price": "9000.00"
+    },
+    {
+      "seq": 9,
+      "id": 9,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_opened",
+      "candle": "B",
+      "open": "10000"
+    },
+    {
+      "seq": 10,
+      "id": 10,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "fill",
+      "planned_purchase_id": "purchase-1",
+      "contribution_id": "c1",
+      "contribution_event_id": 1,
+      "decision_id": 7,
+      "candle_opened_id": 9,
+      "price": "10000",
+      "quantity": "0.01000000",
+      "purchase_cost": "100.00000000",
+      "fee_id": 11,
+      "posting_ids": [
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "seq": 11,
+      "id": 11,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "fee",
+      "fill_id": 10,
+      "posting_id": 14,
+      "amount": "1.00000000",
+      "currency": "USDT"
+    },
+    {
+      "seq": 12,
+      "id": 12,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-100.00000000",
+      "balance_after": "10.00000000",
+      "cause": "fill",
+      "cause_id": 10
+    },
+    {
+      "seq": 13,
+      "id": 13,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "BTC",
+      "amount": "0.01000000",
+      "balance_after": "0.01000000",
+      "cause": "fill",
+      "cause_id": 10
+    },
+    {
+      "seq": 14,
+      "id": 14,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-1.00000000",
+      "balance_after": "9.00000000",
+      "cause": "fee",
+      "cause_id": 11
+    },
+    {
+      "seq": 15,
+      "id": 15,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_closed",
+      "candle": "B",
+      "close": "9000"
+    },
+    {
+      "seq": 16,
+      "id": 16,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "decision",
+      "planned_purchase_id": "purchase-3",
+      "contribution_id": "c1",
+      "contribution_event_id": 3,
+      "candle_closed_id": 15,
+      "action": "buy",
+      "reason": "The close is at or below the drawdown trigger price.",
+      "observed_close": "9000",
+      "peak": "10000",
+      "drawdown": "0.10000000",
+      "threshold": "0.10",
+      "trigger_price": "9000.00"
+    },
+    {
+      "seq": 17,
+      "id": 17,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_opened",
+      "candle": "C",
+      "open": "9400"
+    },
+    {
+      "seq": 18,
+      "id": 18,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "fill",
+      "planned_purchase_id": "purchase-3",
+      "contribution_id": "c1",
+      "contribution_event_id": 3,
+      "decision_id": 16,
+      "candle_opened_id": 17,
+      "price": "9400",
+      "quantity": "0.01063829",
+      "purchase_cost": "99.99992600",
+      "fee_id": 19,
+      "posting_ids": [
+        20,
+        21,
+        22
+      ]
+    },
+    {
+      "seq": 19,
+      "id": 19,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "fee",
+      "fill_id": 18,
+      "posting_id": 22,
+      "amount": "0.99999926",
+      "currency": "USDT"
+    },
+    {
+      "seq": 20,
+      "id": 20,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-99.99992600",
+      "balance_after": "10.00007400",
+      "cause": "fill",
+      "cause_id": 18
+    },
+    {
+      "seq": 21,
+      "id": 21,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "BTC",
+      "amount": "0.01063829",
+      "balance_after": "0.01063829",
+      "cause": "fill",
+      "cause_id": 18
+    },
+    {
+      "seq": 22,
+      "id": 22,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-0.99999926",
+      "balance_after": "9.00007474",
+      "cause": "fee",
+      "cause_id": 19
+    },
+    {
+      "seq": 23,
+      "id": 23,
+      "time": "2026-01-04T00:00:00Z",
+      "portfolio": null,
+      "kind": "candle_closed",
+      "candle": "C",
+      "close": "12000"
+    }
+  ]
+}
