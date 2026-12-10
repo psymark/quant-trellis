@@ -33,19 +33,19 @@ Fee basis: fee_rate x rounded purchase_cost
 Drawdown peak: highest close since replay start, including the current close
 Valuation price: final candle close
 
-  #1  [scheduled] Contribution c1: 110.00000000 USDT | purchase-1 budget 100.00000000 USDT | posting #2
-  #3  [drawdown] Contribution c1: 110.00000000 USDT | purchase-3 budget 100.00000000 USDT | posting #4
+  #1  [scheduled] Contribution c1: 110.00000000 USDT | budget 100.00000000 USDT | posting #2
+  #3  [drawdown] Contribution c1: 110.00000000 USDT | budget 100.00000000 USDT | posting #4
 
   #6  [market] Candle A close 10000
-  #7  [scheduled] buy purchase-1 (c1 #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
-  #8  [drawdown] wait purchase-3 (c1 #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
+  #7  [scheduled] buy c1 (credit #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
+  #8  [drawdown] wait c1 (credit #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
   #9  [market] Candle B open 10000
-  #10 [scheduled] Fill purchase-1 (c1 #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
+  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
 
   #15 [market] Candle B close 9000
-  #16 [drawdown] buy purchase-3 (c1 #3, close #15) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
+  #16 [drawdown] buy c1 (credit #3, close #15) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
   #17 [market] Candle C open 9200
-  #18 [drawdown] Fill purchase-3 (c1 #3, decision #16, open #17) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #19 | cash 9.00004848 USDT | BTC 0.01086956
+  #18 [drawdown] Fill c1 (credit #3, decision #16, open #17) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #19 | cash 9.00004848 USDT | BTC 0.01086956
 
 Final valuation
   [scheduled] 9.00000000 USDT cash + 0.01000000 BTC x 12000 USDT/BTC = 129.00000000 USDT equity
@@ -61,9 +61,9 @@ The `settings` object includes `sizing` (budget divided by the open, rounded dow
 
 Read `events` in `seq` order, index them by numeric `id`, and use `portfolio` to identify each strategy's events. The shared market events, `candle_opened` and `candle_closed`, have a null portfolio. The other kinds are `contribution_credited`, `decision`, `fill`, `fee`, `posting`, `purchase_rejected`, and `purchase_unfilled`. Financial values are strings that you can read with a decimal parser.
 
-The engine prefixes the credit event's numeric `id` with `purchase-` to get the `planned_purchase_id`. The same input contribution, `c1`, creates `purchase-1` from credit event 1 in the scheduled portfolio and `purchase-3` from credit event 3 in the drawdown portfolio.
+Each contribution creates exactly one planned purchase per portfolio, so `portfolio` and `contribution_id` together identify a planned purchase. Every event about a purchase also carries `contribution_event_id`, the ID of the credit event that created it in that portfolio. The same input contribution, `c1`, is credited by event 1 in the scheduled portfolio and by event 3 in the drawdown portfolio.
 
-1. The first drawdown `decision` (event 8) has a `reason`, `observed_close`, `peak`, `drawdown`, `threshold`, and `trigger_price`. The later buy decision (event 16) has the same `planned_purchase_id`. Its `candle_closed_id` points to candle B's close.
+1. The first drawdown `decision` (event 8) has a `reason`, `observed_close`, `peak`, `drawdown`, `threshold`, and `trigger_price`. The later buy decision (event 16) has the same `contribution_id` and `contribution_event_id`. Its `candle_closed_id` points to candle B's close.
 2. Find the `fill` whose `decision_id` equals the buy decision's `id`. Fill 18 points to candle C's open via `candle_opened_id`, fee 19 via `fee_id`, and the cost debit, BTC credit, and fee debit via `posting_ids` (20, 21, 22). The fee points back via `fill_id` and to its debit via `posting_id`.
 3. On the buy decision or fill, follow `contribution_event_id` to credit 3. Credit 3 carries the schedule's `contribution_id` (`c1`) and links to posting 4 via `posting_id`. Each posting records its source in `cause` and `cause_id` and its resulting balance in `balance_after`.
 4. For a rejected or unfilled buy, follow `decision_id` back from the outcome event. A rejection's `quantity`, `purchase_cost`, and `fee` describe the attempted trade. Compare `required` (cost plus fee) with `available` (the portfolio's cash immediately before this attempt).

@@ -9,46 +9,46 @@ Drawdown peak: highest close since replay start, including the current close
 Valuation price: final candle close
 
 2026-01-01T00:00:00Z
-  #1  [scheduled] Contribution c1: 110.00000000 USDT | purchase-1 budget 100.00000000 USDT | posting #2
+  #1  [scheduled] Contribution c1: 110.00000000 USDT | budget 100.00000000 USDT | posting #2
   #2  [scheduled] Posting 110.00000000 USDT | contribution #1 | balance 110.00000000 USDT
-  #3  [drawdown] Contribution c1: 110.00000000 USDT | purchase-3 budget 100.00000000 USDT | posting #4
+  #3  [drawdown] Contribution c1: 110.00000000 USDT | budget 100.00000000 USDT | posting #4
   #4  [drawdown] Posting 110.00000000 USDT | contribution #3 | balance 110.00000000 USDT
   #5  [market] Candle A open 10000
 
 2026-01-02T00:00:00Z
   #6  [market] Candle A close 10000
-  #7  [scheduled] buy purchase-1 (c1 #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
-  #8  [drawdown] wait purchase-3 (c1 #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
+  #7  [scheduled] buy c1 (credit #1, close #6) | close 10000 | This is the first eligible candle close for the scheduled purchase.
+  #8  [drawdown] wait c1 (credit #3, close #6) | close 10000 | peak 10000 | drawdown 0.00000000 (threshold 0.10) | trigger 9000.00 | The close is above the drawdown trigger price.
   #9  [market] Candle B open 10000
-  #10 [scheduled] Fill purchase-1 (c1 #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
+  #10 [scheduled] Fill c1 (credit #1, decision #7, open #9) at 10000: 0.01000000 BTC | cost 100.00000000 USDT | fee 1.00000000 USDT #11 | cash 9.00000000 USDT | BTC 0.01000000
   #11 [scheduled] Fee 1.00000000 USDT | fill #10 | posting #14
   #12 [scheduled] Posting -100.00000000 USDT | fill #10 | balance 10.00000000 USDT
   #13 [scheduled] Posting 0.01000000 BTC | fill #10 | balance 0.01000000 BTC
   #14 [scheduled] Posting -1.00000000 USDT | fee #11 | balance 9.00000000 USDT
 
 2026-01-02T12:00:00Z
-  #15 [scheduled] Contribution c2: 110.00000000 USDT | purchase-15 budget 100.00000000 USDT | posting #16
+  #15 [scheduled] Contribution c2: 110.00000000 USDT | budget 100.00000000 USDT | posting #16
   #16 [scheduled] Posting 110.00000000 USDT | contribution #15 | balance 119.00000000 USDT
-  #17 [drawdown] Contribution c2: 110.00000000 USDT | purchase-17 budget 100.00000000 USDT | posting #18
+  #17 [drawdown] Contribution c2: 110.00000000 USDT | budget 100.00000000 USDT | posting #18
   #18 [drawdown] Posting 110.00000000 USDT | contribution #17 | balance 220.00000000 USDT
 
 2026-01-03T00:00:00Z
   #19 [market] Candle B close 9000
-  #20 [scheduled] buy purchase-15 (c2 #15, close #19) | close 9000 | This is the first eligible candle close for the scheduled purchase.
-  #21 [drawdown] buy purchase-3 (c1 #3, close #19) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
-  #22 [drawdown] buy purchase-17 (c2 #17, close #19) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
+  #20 [scheduled] buy c2 (credit #15, close #19) | close 9000 | This is the first eligible candle close for the scheduled purchase.
+  #21 [drawdown] buy c1 (credit #3, close #19) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
+  #22 [drawdown] buy c2 (credit #17, close #19) | close 9000 | peak 10000 | drawdown 0.10000000 (threshold 0.10) | trigger 9000.00 | The close is at or below the drawdown trigger price.
   #23 [market] Candle C open 9200
-  #24 [scheduled] Fill purchase-15 (c2 #15, decision #20, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #25 | cash 18.00004848 USDT | BTC 0.02086956
+  #24 [scheduled] Fill c2 (credit #15, decision #20, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #25 | cash 18.00004848 USDT | BTC 0.02086956
   #25 [scheduled] Fee 0.99999952 USDT | fill #24 | posting #28
   #26 [scheduled] Posting -99.99995200 USDT | fill #24 | balance 19.00004800 USDT
   #27 [scheduled] Posting 0.01086956 BTC | fill #24 | balance 0.02086956 BTC
   #28 [scheduled] Posting -0.99999952 USDT | fee #25 | balance 18.00004848 USDT
-  #29 [drawdown] Fill purchase-3 (c1 #3, decision #21, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #30 | cash 119.00004848 USDT | BTC 0.01086956
+  #29 [drawdown] Fill c1 (credit #3, decision #21, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #30 | cash 119.00004848 USDT | BTC 0.01086956
   #30 [drawdown] Fee 0.99999952 USDT | fill #29 | posting #33
   #31 [drawdown] Posting -99.99995200 USDT | fill #29 | balance 120.00004800 USDT
   #32 [drawdown] Posting 0.01086956 BTC | fill #29 | balance 0.01086956 BTC
   #33 [drawdown] Posting -0.99999952 USDT | fee #30 | balance 119.00004848 USDT
-  #34 [drawdown] Fill purchase-17 (c2 #17, decision #22, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #35 | cash 18.00009696 USDT | BTC 0.02173912
+  #34 [drawdown] Fill c2 (credit #17, decision #22, open #23) at 9200: 0.01086956 BTC | cost 99.99995200 USDT | fee 0.99999952 USDT #35 | cash 18.00009696 USDT | BTC 0.02173912
   #35 [drawdown] Fee 0.99999952 USDT | fill #34 | posting #38
   #36 [drawdown] Posting -99.99995200 USDT | fill #34 | balance 19.00009648 USDT
   #37 [drawdown] Posting 0.01086956 BTC | fill #34 | balance 0.02173912 BTC
@@ -60,9 +60,9 @@ Valuation price: final candle close
 Final valuation
   [scheduled] 18.00004848 USDT cash + 0.02086956 BTC x 12000 USDT/BTC = 268.43476848 USDT equity
     Mark at 2026-01-04T00:00:00Z | BTC value 250.43472000 USDT | contributed 220.00000000 USDT | fees 1.99999952 USDT
-    purchase-1 (c1 #1): filled (decision #7, fill #10)
-    purchase-15 (c2 #15): filled (decision #20, fill #24)
+    c1 (credit #1): filled (decision #7, fill #10)
+    c2 (credit #15): filled (decision #20, fill #24)
   [drawdown] 18.00009696 USDT cash + 0.02173912 BTC x 12000 USDT/BTC = 278.86953696 USDT equity
     Mark at 2026-01-04T00:00:00Z | BTC value 260.86944000 USDT | contributed 220.00000000 USDT | fees 1.99999904 USDT
-    purchase-3 (c1 #3): filled (decision #21, fill #29)
-    purchase-17 (c2 #17): filled (decision #22, fill #34)
+    c1 (credit #3): filled (decision #21, fill #29)
+    c2 (credit #17): filled (decision #22, fill #34)
