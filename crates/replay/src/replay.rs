@@ -1,5 +1,5 @@
-//! Merge the contribution schedule with candle events in the order that
-//! the crate documentation states, and keep each portfolio's state.
+//! Merge the contribution schedule with candle events and keep each
+//! portfolio's state. `docs/replay.md` (Replay rules) states the event order.
 
 use std::{error::Error, fmt};
 

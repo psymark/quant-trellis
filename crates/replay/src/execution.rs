@@ -1,7 +1,5 @@
-//! A close's buy request can fill at the next candle open. Divide its budget
-//! by the open and round BTC down to eight places. Round cost and the separate
-//! USDT fee half up to eight places, then check cash for the sum. A rejected
-//! order is final and makes no ledger postings.
+//! Size, price, and check one fill attempt at a candle open.
+//! `docs/replay.md` (Replay rules) states the sizing, rounding, and cash rules.
 
 use rust_decimal::Decimal;
 

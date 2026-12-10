@@ -1,6 +1,4 @@
 //! Each portfolio derives its balances by applying its own ledger postings.
-//! Contributions credit cash. Fills debit purchase cost and credit BTC, and
-//! their fees debit cash separately.
 
 use rust_decimal::Decimal;
 
