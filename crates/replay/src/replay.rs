@@ -40,6 +40,8 @@ impl Default for ReplaySettings {
 pub enum ReplayError {
     InvalidInput(String),
     Arithmetic(&'static str),
+    /// The engine broke one of its own invariants. This is a bug.
+    Internal(&'static str),
 }
 
 impl fmt::Display for ReplayError {
@@ -49,6 +51,7 @@ impl fmt::Display for ReplayError {
             Self::Arithmetic(operation) => {
                 write!(formatter, "decimal arithmetic failed while {operation}")
             }
+            Self::Internal(invariant) => write!(formatter, "internal replay error: {invariant}"),
         }
     }
 }
@@ -199,7 +202,7 @@ impl Portfolio {
     ) -> Result<(), ReplayError> {
         let id = self.strategy.id();
         let time = contribution.time;
-        let [credit_id, posting_id] = trace.next_ids();
+        let [credit_id, posting_id] = trace.reserve();
         let amount = contribution.amount;
         let posting =
             self.ledger
@@ -209,9 +212,10 @@ impl Portfolio {
             contribution_id: contribution.id.clone(),
             contribution_event_id: credit_id,
         };
-        trace.portfolio(
+        trace.record_reserved(
+            credit_id,
             time,
-            id,
+            Some(id),
             EventKind::ContributionCredited {
                 contribution_id: links.contribution_id.clone(),
                 planned_purchase_id: links.planned_purchase_id.clone(),
@@ -219,8 +223,8 @@ impl Portfolio {
                 purchase_budget: contribution.purchase_budget,
                 posting_id,
             },
-        );
-        trace.portfolio(time, id, EventKind::Posting { posting });
+        )?;
+        trace.record_reserved(posting_id, time, Some(id), EventKind::Posting { posting })?;
         self.purchases.push(PlannedPurchase {
             links,
             budget: contribution.purchase_budget,
@@ -308,7 +312,7 @@ impl Portfolio {
                         cost_posting_id,
                         btc_posting_id,
                         fee_posting_id,
-                    ] = trace.next_ids();
+                    ] = trace.reserve();
                     let cost_posting =
                         self.ledger
                             .post(Asset::Usdt, -filled.cost, PostingCause::Fill(fill_id))?;
@@ -320,9 +324,10 @@ impl Portfolio {
                     let fee_posting =
                         self.ledger
                             .post(Asset::Usdt, -filled.fee, PostingCause::Fee(fee_id))?;
-                    trace.portfolio(
+                    trace.record_reserved(
+                        fill_id,
                         time,
-                        id,
+                        Some(id),
                         EventKind::Fill {
                             purchase: purchase.links.clone(),
                             decision_id,
@@ -333,19 +338,29 @@ impl Portfolio {
                             fee_id,
                             posting_ids: [cost_posting_id, btc_posting_id, fee_posting_id],
                         },
-                    );
-                    trace.portfolio(
+                    )?;
+                    trace.record_reserved(
+                        fee_id,
                         time,
-                        id,
+                        Some(id),
                         EventKind::Fee {
                             fill_id,
                             posting_id: fee_posting_id,
                             amount: filled.fee,
                             currency: Asset::Usdt,
                         },
-                    );
-                    for posting in [cost_posting, btc_posting, fee_posting] {
-                        trace.portfolio(time, id, EventKind::Posting { posting });
+                    )?;
+                    for (posting_id, posting) in [
+                        (cost_posting_id, cost_posting),
+                        (btc_posting_id, btc_posting),
+                        (fee_posting_id, fee_posting),
+                    ] {
+                        trace.record_reserved(
+                            posting_id,
+                            time,
+                            Some(id),
+                            EventKind::Posting { posting },
+                        )?;
                     }
                     PurchaseOutcome::Filled {
                         decision_id,
@@ -411,20 +426,25 @@ impl Portfolio {
     }
 }
 
+/// The ordered event list. Each event ID is its one-based position.
 #[derive(Default)]
 struct Trace {
     events: Vec<Event>,
 }
 
 impl Trace {
-    // Each event ID is its one-based sequence number. A group of related
-    // events can refer to one another before appending the group to the trace.
     #[allow(
         clippy::arithmetic_side_effects,
         reason = "a Vec holds at most isize::MAX events, so len + N + 1 fits in usize"
     )]
-    fn next_ids<const N: usize>(&self) -> [EventId; N] {
+    fn upcoming<const N: usize>(&self) -> [EventId; N] {
         std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
+    }
+
+    /// Reserve IDs for a group of events that refer to one another before
+    /// they are recorded. Record each with `record_reserved`, in ID order.
+    fn reserve<const N: usize>(&self) -> [EventId; N] {
+        self.upcoming()
     }
 
     fn market(&mut self, time: Timestamp, kind: EventKind) -> EventId {
@@ -441,7 +461,7 @@ impl Trace {
         portfolio: Option<StrategyId>,
         kind: EventKind,
     ) -> EventId {
-        let [id] = self.next_ids();
+        let [id] = self.upcoming();
         self.events.push(Event {
             seq: id.0,
             id,
@@ -450,5 +470,54 @@ impl Trace {
             kind,
         });
         id
+    }
+
+    /// Record an event under an ID from `reserve`. Fails instead of letting
+    /// the links in an out-of-order group point at the wrong events.
+    fn record_reserved(
+        &mut self,
+        id: EventId,
+        time: Timestamp,
+        portfolio: Option<StrategyId>,
+        kind: EventKind,
+    ) -> Result<(), ReplayError> {
+        if self.upcoming() != [id] {
+            return Err(ReplayError::Internal(
+                "a reserved event ID was recorded out of order",
+            ));
+        }
+        self.record(time, portfolio, kind);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_ids_must_be_recorded_in_order() {
+        let time = Timestamp::UNIX_EPOCH;
+        let market = || EventKind::CandleOpened {
+            candle: "A".into(),
+            open: Decimal::ONE,
+        };
+        let mut trace = Trace::default();
+        let [first, second] = trace.reserve();
+        assert_eq!(
+            trace.record_reserved(second, time, None, market()),
+            Err(ReplayError::Internal(
+                "a reserved event ID was recorded out of order"
+            ))
+        );
+        assert_eq!(trace.record_reserved(first, time, None, market()), Ok(()));
+        assert_eq!(trace.record_reserved(second, time, None, market()), Ok(()));
+        assert_eq!(
+            trace.record_reserved(second, time, None, market()),
+            Err(ReplayError::Internal(
+                "a reserved event ID was recorded out of order"
+            ))
+        );
+        assert_eq!(trace.events.len(), 2);
     }
 }
