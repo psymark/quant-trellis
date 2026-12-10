@@ -29,4 +29,6 @@ disallowed-methods = [
   { path = "rust_decimal::prelude::ToPrimitive::to_f32", reason = "money and quantities use Decimal", allow-invalid = true },
   { path = "std::time::SystemTime::now", reason = "use explicit event time" },
   { path = "std::time::Instant::now", reason = "use explicit event time" },
+  { path = "jiff::Timestamp::now", reason = "use explicit event time", allow-invalid = true },
+  { path = "jiff::Zoned::now", reason = "use explicit event time", allow-invalid = true },
 ]

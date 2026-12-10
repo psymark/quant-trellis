@@ -5,11 +5,11 @@ use std::{
     io::{self, Write},
 };
 
-use chrono::SecondsFormat;
 use rust_decimal::Decimal;
 use trellis_replay::{
     Asset, DecisionAction, EventId, EventKind, PortfolioResult, Posting, PostingCause,
     PurchaseOutcome, RejectionReason, ReplayResult, StrategyId, format_eight_places,
+    format_timestamp,
 };
 
 type EventsById<'a> = BTreeMap<usize, &'a EventKind>;
@@ -48,7 +48,7 @@ pub fn render(out: &mut impl Write, trace: &ReplayResult) -> io::Result<()> {
     let mut previous_time = None;
     for event in &trace.events {
         if previous_time != Some(event.time) {
-            let time = event.time.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+            let time = format_timestamp(event.time);
             writeln!(out, "\n{time}")?;
             previous_time = Some(event.time);
         }
@@ -238,9 +238,7 @@ fn render_summary(out: &mut impl Write, portfolio: &PortfolioResult) -> io::Resu
     writeln!(
         out,
         "    Mark at {} | BTC value {} USDT | contributed {} USDT | fees {} USDT",
-        summary
-            .final_close_time
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        format_timestamp(summary.final_close_time),
         eight_places(&summary.btc_value)?,
         eight_places(&summary.total_contributed)?,
         eight_places(&summary.total_fees)?,
