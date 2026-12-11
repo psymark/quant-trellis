@@ -50,8 +50,9 @@ impl Strategy {
 
     /// The peak includes closes before the first contribution arrives.
     pub fn observe_close(&mut self, close: Decimal) {
-        if let Self::Drawdown { peak, .. } = self {
-            *peak = (*peak).max(close);
+        match self {
+            Self::Scheduled => {}
+            Self::Drawdown { peak, .. } => *peak = (*peak).max(close),
         }
     }
 
