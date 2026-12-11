@@ -46,24 +46,34 @@ fn fixture(scenario: &str, file: &str) -> PathBuf {
     repository().join("fixtures").join(scenario).join(file)
 }
 
-fn run(candles: &Path, contributions: &Path, format: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trellis"))
+fn replay_command(candles: &Path, contributions: &Path, format: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trellis"));
+    command
         .arg("replay")
         .arg("--candles")
         .arg(candles)
         .arg("--contributions")
         .arg(contributions)
-        .args(["--format", format])
+        .args(["--format", format]);
+    command
+}
+
+fn run(candles: &Path, contributions: &Path, format: &str) -> Output {
+    replay_command(candles, contributions, format)
         .output()
         .unwrap()
 }
 
-fn run_fixture(scenario: &str, format: &str) -> String {
-    stdout(run(
+fn fixture_command(scenario: &str, format: &str) -> Command {
+    replay_command(
         &fixture(scenario, "candles.json"),
         &fixture(scenario, "contributions.json"),
         format,
-    ))
+    )
+}
+
+fn run_fixture(scenario: &str, format: &str) -> String {
+    stdout(fixture_command(scenario, format).output().unwrap())
 }
 
 fn stdout(output: Output) -> String {
@@ -113,6 +123,24 @@ fn fields(value: &Value, expected: &[(&str, &str)]) {
 
 fn assert_mark(summary: &Value, cash: &str, btc: &str, equity: &str) {
     fields(summary, &[("cash", cash), ("btc", btc), ("equity", equity)]);
+}
+
+#[test]
+fn reports_output_errors_when_the_reader_closes_the_pipe() {
+    for (format, _) in GOLDEN_FILES {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = fixture_command("walkthrough", format)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{format}: {stderr}");
+        assert!(
+            stderr.starts_with("error: writing replay output:"),
+            "{format}: {stderr}"
+        );
+    }
 }
 
 #[test]
