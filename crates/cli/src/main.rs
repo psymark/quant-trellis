@@ -15,7 +15,7 @@ use std::{
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::de::DeserializeOwned;
-use trellis_replay::{CandleFile, ContributionFile, ReplaySettings, replay};
+use trellis_replay::{CandleFile, ContributionFile, ReplayResult, ReplaySettings, replay};
 
 #[derive(Parser)]
 #[command(about = "Replay offline BTC/USDT strategies")]
@@ -69,16 +69,20 @@ fn run(command: Command) -> Result<(), String> {
         )
     })?;
 
-    let mut stdout = io::stdout().lock();
+    write_output(&result, format).map_err(|error| format!("writing replay output: {error}"))
+}
+
+fn write_output(result: &ReplayResult, format: Format) -> io::Result<()> {
+    // Stdout locks only while writing each batch, leaving it free during formatting.
+    let mut out = io::BufWriter::new(io::stdout());
     match format {
-        Format::Text => text::render(&mut stdout, &result),
+        Format::Text => text::render(&mut out, result)?,
         Format::Json => {
-            let json = serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
-            writeln!(stdout, "{json}")
+            serde_json::to_writer_pretty(&mut out, result)?;
+            writeln!(out)?;
         }
     }
-    .and_then(|()| stdout.flush())
-    .map_err(|error| format!("writing replay output: {error}"))
+    out.flush()
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
