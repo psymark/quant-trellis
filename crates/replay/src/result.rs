@@ -70,20 +70,28 @@ pub enum StrategyId {
 #[serde(transparent)]
 pub struct EventId(pub usize);
 
+/// One step in the replay. For events at the same time, follow `id` order.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Event {
     /// The event's one-based position in `events`.
     pub id: EventId,
     #[serde(serialize_with = "write_timestamp")]
     pub time: Timestamp,
+    /// The affected portfolio, or `None` for a candle shared by both strategies.
     pub portfolio: Option<StrategyId>,
     #[serde(flatten)]
     pub kind: EventKind,
 }
 
+/// What happened at an [event](Event). Follow the [event IDs](EventId) to
+/// trace a purchase from its contribution through decisions to its outcome.
+/// Only [postings](Self::Posting) change balances.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
+    /// At the scheduled time, the portfolio receives cash and starts one
+    /// planned purchase. `posting_id` links to the full credit, including
+    /// any cash above the purchase budget.
     ContributionCredited {
         contribution_id: String,
         #[serde(serialize_with = "write_posting")]
@@ -92,11 +100,16 @@ pub enum EventKind {
         purchase_budget: Decimal,
         posting_id: EventId,
     },
+    /// At each close, both strategies observe the price, even when no
+    /// purchase is waiting. The last close also sets the valuation price.
     CandleClosed {
         candle: String,
         #[serde(serialize_with = "write_decimal")]
         close: Decimal,
     },
+    /// After a close, each waiting purchase records the strategy's action
+    /// and the observations behind it. A wait keeps the purchase eligible
+    /// at the next close. A buy requests execution at the next open.
     Decision {
         #[serde(flatten)]
         purchase: PurchaseLinks,
@@ -107,11 +120,15 @@ pub enum EventKind {
         observed_close: Decimal,
         observation: StrategyObservation,
     },
+    /// At each open, the market supplies the price for buy requests from
+    /// the preceding close. The close comes first if their times coincide.
     CandleOpened {
         candle: String,
         #[serde(serialize_with = "write_decimal")]
         open: Decimal,
     },
+    /// At the next open, a successful buy links the decision and execution
+    /// price to the cost debit, BTC credit, and separate [fee](Self::Fee).
     Fill {
         #[serde(flatten)]
         purchase: PurchaseLinks,
@@ -129,6 +146,8 @@ pub enum EventKind {
         /// Credits the BTC quantity.
         btc_posting_id: EventId,
     },
+    /// Immediately after a fill, the portfolio incurs a fee on the rounded
+    /// purchase cost. `posting_id` identifies the fee's own USDT debit.
     Fee {
         fill_id: EventId,
         posting_id: EventId,
@@ -136,10 +155,14 @@ pub enum EventKind {
         amount: Decimal,
         currency: Asset,
     },
+    /// When a contribution, fill, or fee affects the ledger, each posting
+    /// records one signed asset change, its cause, and the resulting balance.
     Posting {
         #[serde(flatten)]
         posting: Posting,
     },
+    /// At the next open, zero BTC quantity or insufficient cash ends the
+    /// purchase. The amounts describe the attempt. No fee or posting follows.
     PurchaseRejected {
         #[serde(flatten)]
         purchase: PurchaseLinks,
@@ -157,7 +180,9 @@ pub enum EventKind {
         #[serde(serialize_with = "write_posting")]
         available: Decimal,
     },
-    /// A buy requested at the final close, which has no next open.
+    /// At the final close, a buy has no next open and incurs no fee or
+    /// posting. A final wait leaves the purchase
+    /// [waiting](PurchaseOutcome::WaitingAtEndOfReplay) without this event.
     PurchaseUnfilled {
         #[serde(flatten)]
         purchase: PurchaseLinks,
