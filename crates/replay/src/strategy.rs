@@ -4,17 +4,16 @@
 use rust_decimal::Decimal;
 
 use crate::{
-    Candle, ReplayError,
+    ReplayError,
     arithmetic::{exact_product, floor_drawdown},
     result::{
         DecisionAction, DecisionReason, DrawdownObservation, StrategyId, StrategyObservation,
     },
 };
 
-pub(crate) trait Strategy {
-    fn id(&self) -> StrategyId;
-    fn observe_close(&mut self, _candle: &Candle) {}
-    fn decide(&self, candle: &Candle) -> Result<Decision, ReplayError>;
+pub(crate) enum Strategy {
+    Scheduled,
+    Drawdown { peak: Decimal, threshold: Decimal },
 }
 
 impl StrategyId {
@@ -34,68 +33,66 @@ pub(crate) struct Decision {
     pub observation: StrategyObservation,
 }
 
-pub(crate) struct Scheduled;
-
-impl Strategy for Scheduled {
-    fn id(&self) -> StrategyId {
-        StrategyId::Scheduled
-    }
-
-    fn decide(&self, _: &Candle) -> Result<Decision, ReplayError> {
-        Ok(Decision {
-            action: DecisionAction::Buy,
-            reason: DecisionReason::FirstEligibleClose,
-            observation: StrategyObservation::Scheduled,
-        })
-    }
-}
-
-pub(crate) struct Drawdown {
-    peak: Decimal,
-    threshold: Decimal,
-}
-
-impl Drawdown {
-    pub fn new(threshold: Decimal) -> Self {
-        Self {
+impl Strategy {
+    pub fn drawdown(threshold: Decimal) -> Self {
+        Self::Drawdown {
             peak: Decimal::ZERO,
             threshold,
         }
     }
+
+    pub fn id(&self) -> StrategyId {
+        match self {
+            Self::Scheduled => StrategyId::Scheduled,
+            Self::Drawdown { .. } => StrategyId::Drawdown,
+        }
+    }
+
+    /// The peak includes closes before the first contribution arrives.
+    pub fn observe_close(&mut self, close: Decimal) {
+        if let Self::Drawdown { peak, .. } = self {
+            *peak = (*peak).max(close);
+        }
+    }
+
+    pub fn decide(&self, close: Decimal) -> Result<Decision, ReplayError> {
+        match *self {
+            Self::Scheduled => Ok(Decision {
+                action: DecisionAction::Buy,
+                reason: DecisionReason::FirstEligibleClose,
+                observation: StrategyObservation::Scheduled,
+            }),
+            Self::Drawdown { peak, threshold } => drawdown_decision(close, peak, threshold),
+        }
+    }
 }
 
-impl Strategy for Drawdown {
-    fn id(&self) -> StrategyId {
-        StrategyId::Drawdown
-    }
+fn drawdown_decision(
+    close: Decimal,
+    peak: Decimal,
+    threshold: Decimal,
+) -> Result<Decision, ReplayError> {
+    // Compare the exact trigger price. The reported drawdown is rounded for display.
+    let trigger_price = Decimal::ONE
+        .checked_sub(threshold)
+        .and_then(|fraction| exact_product(peak, fraction))
+        .ok_or(ReplayError::Arithmetic("calculating the drawdown trigger"))?;
+    let (action, reason) = if close <= trigger_price {
+        (DecisionAction::Buy, DecisionReason::AtOrBelowTrigger)
+    } else {
+        (DecisionAction::Wait, DecisionReason::AboveTrigger)
+    };
 
-    fn observe_close(&mut self, candle: &Candle) {
-        self.peak = self.peak.max(candle.close);
-    }
-
-    fn decide(&self, candle: &Candle) -> Result<Decision, ReplayError> {
-        let close = candle.close;
-        let trigger_price = Decimal::ONE
-            .checked_sub(self.threshold)
-            .and_then(|fraction| exact_product(self.peak, fraction))
-            .ok_or(ReplayError::Arithmetic("calculating the drawdown trigger"))?;
-        let (action, reason) = if close <= trigger_price {
-            (DecisionAction::Buy, DecisionReason::AtOrBelowTrigger)
-        } else {
-            (DecisionAction::Wait, DecisionReason::AboveTrigger)
-        };
-
-        let drawdown = floor_drawdown(self.peak, close)
-            .ok_or(ReplayError::Arithmetic("calculating the observed drawdown"))?;
-        Ok(Decision {
-            action,
-            reason,
-            observation: StrategyObservation::Drawdown(DrawdownObservation {
-                peak: self.peak,
-                drawdown,
-                threshold: self.threshold,
-                trigger_price,
-            }),
-        })
-    }
+    let drawdown = floor_drawdown(peak, close)
+        .ok_or(ReplayError::Arithmetic("calculating the observed drawdown"))?;
+    Ok(Decision {
+        action,
+        reason,
+        observation: StrategyObservation::Drawdown(DrawdownObservation {
+            peak,
+            drawdown,
+            threshold,
+            trigger_price,
+        }),
+    })
 }
