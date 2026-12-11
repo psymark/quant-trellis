@@ -231,7 +231,7 @@ impl Portfolio {
     ) -> Result<(), ReplayError> {
         let portfolio = Some(self.strategy.id());
         let time = contribution.time;
-        let [credit_id, posting_id] = trace.reserve();
+        let [credit_id, posting_id] = trace.next_ids();
         let amount = contribution.amount;
         let posting =
             self.ledger
@@ -242,8 +242,8 @@ impl Portfolio {
             purchase_budget: contribution.purchase_budget,
             posting_id,
         };
-        trace.record_reserved(credit_id, time, portfolio, credit)?;
-        trace.record_reserved(posting_id, time, portfolio, EventKind::Posting { posting })?;
+        trace.record_with_id(credit_id, time, portfolio, credit)?;
+        trace.record_with_id(posting_id, time, portfolio, EventKind::Posting { posting })?;
         self.purchases.push(PlannedPurchase {
             links: PurchaseLinks {
                 contribution_id: contribution.id.clone(),
@@ -346,7 +346,7 @@ impl Portfolio {
                 }
             };
 
-            let [fill_id, fee_id, cost_id, btc_id, fee_debit_id] = trace.reserve();
+            let [fill_id, fee_id, cost_id, btc_id, fee_debit_id] = trace.next_ids();
             let fill = EventKind::Fill {
                 purchase,
                 decision_id,
@@ -364,8 +364,8 @@ impl Portfolio {
                 amount: filled.fee,
                 currency: Asset::Usdt,
             };
-            trace.record_reserved(fill_id, time, portfolio, fill)?;
-            trace.record_reserved(fee_id, time, portfolio, fee_event)?;
+            trace.record_with_id(fill_id, time, portfolio, fill)?;
+            trace.record_with_id(fee_id, time, portfolio, fee_event)?;
 
             let from_fill = PostingCause::Fill(fill_id);
             let from_fee = PostingCause::Fee(fee_id);
@@ -375,7 +375,7 @@ impl Portfolio {
                 (fee_debit_id, Asset::Usdt, -filled.fee, from_fee),
             ] {
                 let posting = self.ledger.post(asset, amount, cause)?;
-                trace.record_reserved(id, time, portfolio, EventKind::Posting { posting })?;
+                trace.record_with_id(id, time, portfolio, EventKind::Posting { posting })?;
             }
             plan.state = PurchaseState::Finished(PurchaseOutcome::Filled {
                 decision_id,
@@ -421,12 +421,12 @@ struct Trace {
 
 impl Trace {
     /// Predict the next IDs so events can link to one another. Record the
-    /// group in order with `record_reserved` before adding unrelated events.
+    /// group in order with `record_with_id` before adding unrelated events.
     #[allow(
         clippy::arithmetic_side_effects,
         reason = "a Vec holds at most isize::MAX events, so len + N + 1 fits in usize"
     )]
-    fn reserve<const N: usize>(&self) -> [EventId; N] {
+    fn next_ids<const N: usize>(&self) -> [EventId; N] {
         std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
     }
 
@@ -436,7 +436,7 @@ impl Trace {
         portfolio: Option<StrategyId>,
         kind: EventKind,
     ) -> EventId {
-        let [id] = self.reserve();
+        let [id] = self.next_ids();
         self.events.push(Event {
             id,
             time,
@@ -446,18 +446,18 @@ impl Trace {
         id
     }
 
-    /// Record an event under an ID from `reserve`. Fails instead of letting
+    /// Record an event under an ID from `next_ids`. Fails instead of letting
     /// the links in an out-of-order group point at the wrong events.
-    fn record_reserved(
+    fn record_with_id(
         &mut self,
         id: EventId,
         time: Timestamp,
         portfolio: Option<StrategyId>,
         kind: EventKind,
     ) -> Result<(), ReplayError> {
-        if self.reserve() != [id] {
+        if self.next_ids() != [id] {
             return Err(ReplayError::Internal(
-                "a reserved event ID was recorded out of order",
+                "an event ID was recorded out of order",
             ));
         }
         self.record(time, portfolio, kind);
@@ -470,26 +470,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reserved_ids_must_be_recorded_in_order() {
+    fn predicted_ids_must_be_recorded_in_order() {
         let time = Timestamp::UNIX_EPOCH;
         let market = || EventKind::CandleOpened {
             candle: "A".into(),
             open: Decimal::ONE,
         };
         let mut trace = Trace::default();
-        let [first, second] = trace.reserve();
+        let [first, second] = trace.next_ids();
+        assert_eq!(trace.next_ids(), [first, second]);
         assert_eq!(
-            trace.record_reserved(second, time, None, market()),
+            trace.record_with_id(second, time, None, market()),
             Err(ReplayError::Internal(
-                "a reserved event ID was recorded out of order"
+                "an event ID was recorded out of order"
             ))
         );
-        assert_eq!(trace.record_reserved(first, time, None, market()), Ok(()));
-        assert_eq!(trace.record_reserved(second, time, None, market()), Ok(()));
+        assert_eq!(trace.record_with_id(first, time, None, market()), Ok(()));
+        assert_eq!(trace.next_ids(), [second]);
+        assert_eq!(trace.record_with_id(second, time, None, market()), Ok(()));
         assert_eq!(
-            trace.record_reserved(second, time, None, market()),
+            trace.record_with_id(second, time, None, market()),
             Err(ReplayError::Internal(
-                "a reserved event ID was recorded out of order"
+                "an event ID was recorded out of order"
             ))
         );
         assert_eq!(trace.events.len(), 2);
