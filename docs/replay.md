@@ -87,3 +87,16 @@ Use `ms` before 2025-01-01 and `us` from that date for Binance Vision Spot. The 
 Keep the exact input bytes, strategy, CLI binary, settings and CPython distribution including its standard library. Pin the distribution with an immutable image or archived environment. The JSON identifies the CLI and input files by SHA-256, includes strategy versions, and records the Python source digest, API version, interpreter build and executable digest when applicable. The interpreter digest alone cannot identify the standard library. Compare two saved JSON runs with `cmp`. The checked-in built-in JSON snapshots use `<executable_sha256>` for the build-specific digest, which the CLI tests check separately.
 
 Read [the CLI](../crates/cli/src/main.rs), [callback contract](../crates/replay/src/contract.rs), [replay loop](../crates/replay/src/replay.rs), [execution](../crates/replay/src/execution.rs) and [ledger](../crates/replay/src/ledger.rs) in that order. Run `cargo test --locked --workspace` with CPython available to exercise both modes.
+
+## Benchmark the CLI
+
+On Linux with GNU time at `/usr/bin/time` and CPython 3.11+, build once and run the benchmark from the repository root.
+
+```sh
+cargo build --locked --release -p trellis-cli
+python3 scripts/benchmark-replay.py --candles 10000 100000 --repeat 3
+```
+
+The [benchmark](../scripts/benchmark-replay.py) writes flat, synthetic one-minute candles and an empty deposit file before timing. The built-ins exercise scheduled rejections and drawdown holds. A Python strategy holds on every candle to measure the cost of the callback protocol with minimal strategy work. Both modes produce the full trace. Each case gets one warm-up, then the script reports median wall time and the largest peak resident set size reported by GNU time across the measured runs. This memory metric is not a sum of simultaneous process sizes.
+
+Timing includes process startup, hashing, parsing, validation, replay and output formatting. Output goes to `/dev/null`. Use `--mode builtins` or `--mode python` and `--format json` or `--format text` to isolate a case. To compare revisions, pass `--binary PATH` for each release executable on the same machine with the same interpreter. The two modes produce different numbers of events, so compare each mode against itself. The engine retains the trace until the run succeeds, and memory grows with event count.
