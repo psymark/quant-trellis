@@ -78,6 +78,13 @@ pub fn read_decimal(value: &str, subject: &str, field: &str) -> Result<Decimal, 
         .ok_or_else(invalid)
 }
 
+/// Jiff supports negative years, but our RFC 3339 reader requires four digits.
+/// Check after UTC conversion, including the last nanosecond before year zero.
+pub(crate) fn has_rfc3339_year(time: Timestamp) -> bool {
+    const START_OF_YEAR_ZERO_NS: i128 = -62_167_219_200_000_000_000;
+    time.as_nanosecond() >= START_OF_YEAR_ZERO_NS
+}
+
 /// Read an RFC 3339 timestamp, such as `2026-01-01T02:00:00+02:00`.
 pub(crate) fn read_timestamp(value: &str, subject: &str, field: &str) -> Result<Timestamp, String> {
     let not_rfc3339 = || format!("{subject}: {field} is not an RFC 3339 timestamp");

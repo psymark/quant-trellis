@@ -329,3 +329,26 @@ fn binance_import_only_emits_replayable_utc_years() {
         serde_json::from_slice(&serde_json::to_vec(&accepted).unwrap()).unwrap();
     roundtrip.validate().unwrap();
 }
+
+#[test]
+fn deposits_must_still_have_a_four_digit_year_after_utc_conversion() {
+    let mut fixture: Value = serde_json::from_str(DEPOSITS).unwrap();
+    let final_close: Timestamp = "2026-01-05T00:00:00Z".parse().unwrap();
+    fixture["deposits"][0]["time"] = json!("0000-01-01T00:59:59.999999999+01:00");
+    let invalid: DepositFile = serde_json::from_value(fixture.clone()).unwrap();
+    let error = invalid.validate(final_close).unwrap_err().to_string();
+    assert!(
+        error.contains("deposit row 1") && error.contains("time precedes"),
+        "{error}"
+    );
+
+    fixture["deposits"][0]["time"] = json!("0000-01-01T01:00:00+01:00");
+    let valid: DepositFile = serde_json::from_value(fixture).unwrap();
+    valid.validate(final_close).unwrap();
+    let json = serde_json::to_value(valid).unwrap();
+    assert_eq!(json["deposits"][0]["time"], "0000-01-01T00:00:00Z");
+    serde_json::from_value::<DepositFile>(json)
+        .unwrap()
+        .validate(final_close)
+        .unwrap();
+}

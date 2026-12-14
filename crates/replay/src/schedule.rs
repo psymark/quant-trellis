@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ReplayError,
     arithmetic::check_posting_precision,
-    input::{Record, object, read_decimal, read_timestamp},
+    input::{Record, has_rfc3339_year, object, read_decimal, read_timestamp},
     market::serialize_timestamp,
 };
 
@@ -109,6 +109,9 @@ impl DepositFile {
             check_posting_precision("amount", deposit.amount).map_err(|message| error(&message))?;
             if !ids.insert(&deposit.id) {
                 return Err(error("duplicate deposit id"));
+            }
+            if !has_rfc3339_year(deposit.time) {
+                return Err(error("time precedes 0000-01-01 UTC"));
             }
             if deposit.time > final_close {
                 return Err(error("time is after the final candle close"));

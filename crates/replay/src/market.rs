@@ -7,14 +7,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use crate::{
     ReplayError,
     arithmetic::check_posting_precision,
-    input::{Record, object, read_decimal, read_timestamp},
+    input::{Record, has_rfc3339_year, object, read_decimal, read_timestamp},
     sha256,
 };
 
 const SCHEMA: &str = "quant-trellis.candles.v1";
 const INSTRUMENT: &str = "BTC/USDT";
-// Jiff also supports negative years, outside our four-digit RFC 3339 grammar.
-const FIRST_RFC3339_SECOND: i64 = -62_167_219_200; // 0000-01-01T00:00:00Z
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CandleFile {
@@ -178,7 +176,7 @@ impl CandleFile {
                     candle_subject(index, candle.label.as_deref())
                 ))
             };
-            if candle.open_time.as_second() < FIRST_RFC3339_SECOND {
+            if !has_rfc3339_year(candle.open_time) {
                 return Err(error("open_time precedes 0000-01-01 UTC"));
             }
             if candle.open_time.subsec_nanosecond() != 0
