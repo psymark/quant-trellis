@@ -9,6 +9,23 @@ use crate::{
     read_decimal,
 };
 
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct BuiltinIdentity {
+    pub id: &'static str,
+    pub version: &'static str,
+}
+
+const SCHEDULED: BuiltinIdentity = BuiltinIdentity {
+    id: "scheduled",
+    version: "2.0.0",
+};
+const DRAWDOWN: BuiltinIdentity = BuiltinIdentity {
+    id: "drawdown",
+    version: "2.0.0",
+};
+
+pub const BUILTIN_STRATEGIES: [BuiltinIdentity; 2] = [SCHEDULED, DRAWDOWN];
+
 pub(crate) enum Runner<'a> {
     Scheduled {
         budget: String,
@@ -81,8 +98,8 @@ impl<'a> Runner<'a> {
 
     pub fn id(&self) -> &str {
         match self {
-            Self::Scheduled { .. } => "scheduled",
-            Self::Drawdown { .. } => "drawdown",
+            Self::Scheduled { .. } => SCHEDULED.id,
+            Self::Drawdown { .. } => DRAWDOWN.id,
             Self::Custom { id, .. } => id,
         }
     }

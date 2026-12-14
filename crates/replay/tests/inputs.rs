@@ -278,3 +278,54 @@ fn deposit_input_errors_identify_the_record_and_field() {
     fixture["deposits"][0]["amount"] = json!(250);
     assert!(serde_json::from_value::<DepositFile>(fixture).is_err());
 }
+
+#[test]
+fn v1_documents_and_rows_require_named_fields() {
+    let market: Value = serde_json::from_str(CANDLES).unwrap();
+    let deposits: Value = serde_json::from_str(DEPOSITS).unwrap();
+    let mut source = market.clone();
+    source["source"] = json!(["synthetic", null, null]);
+    let mut row = market.clone();
+    row["candles"][0] = json!([
+        null,
+        "2026-01-01T00:00:00Z",
+        "2026-01-02T00:00:00Z",
+        "10000",
+        "10500",
+        "9800",
+        "10000",
+        "12.5"
+    ]);
+    let file = json!([
+        market["schema"],
+        "BTC/USDT",
+        "1d",
+        market["source"],
+        null,
+        market["candles"]
+    ]);
+    for malformed in [file, source, row] {
+        assert!(serde_json::from_value::<CandleFile>(malformed).is_err());
+    }
+    let file = json!([deposits["schema"], "USDT", null, deposits["deposits"]]);
+    let mut row = deposits;
+    row["deposits"][0] = json!(["d1", "2026-01-02T00:00:00Z", "250"]);
+    for malformed in [file, row] {
+        assert!(serde_json::from_value::<DepositFile>(malformed).is_err());
+    }
+}
+
+#[test]
+fn binance_import_only_emits_replayable_utc_years() {
+    let csv = |open: i64| format!("{open},1,1,1,1,1,{},0,0,0,0,0\n", open + 86_399_999);
+    let first = -62_167_219_200_000_i64; // 0000-01-01 UTC, in milliseconds
+    let error = import_binance(csv(first - 86_400_000).as_bytes(), "1d", "ms").unwrap_err();
+    assert!(
+        error.contains("row 1") && error.contains("open_time"),
+        "{error}"
+    );
+    let accepted = import_binance(csv(first).as_bytes(), "1d", "ms").unwrap();
+    let roundtrip: CandleFile =
+        serde_json::from_slice(&serde_json::to_vec(&accepted).unwrap()).unwrap();
+    roundtrip.validate().unwrap();
+}

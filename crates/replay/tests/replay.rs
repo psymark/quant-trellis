@@ -644,3 +644,17 @@ fn invalid_settings_and_inexact_balances_fail_the_run() {
     .unwrap_err();
     assert_eq!(error, ReplayError::Arithmetic("summing deposits"));
 }
+
+#[test]
+fn validated_inputs_start_each_run_with_fresh_portfolios() {
+    let (market, schedule) = fixture();
+    let inputs = trellis_replay::ReplayInputs::new(&market, &schedule, dec!(0.01)).unwrap();
+    let run = || {
+        let result = inputs
+            .run(Strategies::Builtins(builtin_settings()))
+            .unwrap();
+        assert_eq!(result.portfolios[0].summary.total_deposited_usdt, dec!(250));
+        serde_json::to_vec(&result).unwrap()
+    };
+    assert_eq!(run(), run());
+}

@@ -17,10 +17,9 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rust_decimal::Decimal;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
 use trellis_replay::{
-    Builtins, CandleFile, DepositFile, ReplayResult, Strategies, import_binance, read_decimal,
-    replay, sha256,
+    BUILTIN_STRATEGIES, BuiltinIdentity, Builtins, CandleFile, DepositFile, ReplayError,
+    ReplayInputs, ReplayResult, Strategies, import_binance, read_decimal, sha256,
 };
 
 #[derive(Parser)]
@@ -97,12 +96,25 @@ struct Report {
     schema: &'static str,
     instrument: &'static str,
     settings: Settings,
-    engine: Value,
+    engine: EngineIdentity,
     candles_sha256: String,
     deposits_sha256: String,
-    strategies: Vec<Value>,
+    strategies: Vec<StrategyMetadata>,
     #[serde(flatten)]
     trace: ReplayResult,
+}
+
+#[derive(Serialize)]
+struct EngineIdentity {
+    executable_sha256: String,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum StrategyMetadata {
+    Builtin(BuiltinIdentity),
+    Python(python::Metadata),
 }
 
 #[derive(Serialize)]
@@ -149,36 +161,29 @@ fn run(command: Command) -> Result<(), String> {
 fn simulate(args: &ReplayArgs) -> Result<Report, String> {
     let (market, candles_sha256) = read_json::<CandleFile>(&args.candles)?;
     let (schedule, deposits_sha256) = read_json::<DepositFile>(&args.deposits)?;
-    let last = market
-        .validate()
-        .map_err(|e| format!("{}: {e}", args.candles.display()))?;
-    schedule
-        .validate(last.close_time)
-        .map_err(|e| format!("{}: {e}", args.deposits.display()))?;
     let fee_rate = args.fee_rate;
-    if !(Decimal::ZERO..Decimal::ONE).contains(&fee_rate) {
-        return Err("--fee-rate must be at least zero and less than one".into());
-    }
-    let run =
-        |strategies| replay(&market, &schedule, fee_rate, strategies).map_err(|e| e.to_string());
+    let inputs = ReplayInputs::new(&market, &schedule, fee_rate).map_err(|error| match error {
+        ReplayError::InvalidCandles(_) => format!("{}: {error}", args.candles.display()),
+        ReplayError::InvalidDeposits(_) => format!("{}: {error}", args.deposits.display()),
+        _ => error.to_string(),
+    })?;
+    let run = |strategies| inputs.run(strategies).map_err(|e| e.to_string());
     let (trace, strategies, builtins) = if let Some(path) = &args.strategy {
         let python = args.python.as_deref().unwrap_or(Path::new("python3"));
-        let mut worker = python::Worker::start(python, &read(path)?)?;
-        let metadata = worker.metadata();
-        let id = metadata["id"].as_str().ok_or("missing strategy ID")?;
+        let (mut worker, metadata) = python::Worker::start(python, &read(path)?)?;
         let trace = run(Strategies::Custom {
-            id,
+            id: &metadata.id,
             strategy: &mut worker,
         })?;
         worker.finish()?;
-        (trace, vec![metadata], None)
+        (trace, vec![StrategyMetadata::Python(metadata)], None)
     } else {
         let settings = Builtins {
             buy_budget_usdt: args.buy_budget_usdt.unwrap_or(Decimal::ONE_HUNDRED),
             scheduled_every: args.scheduled_every.unwrap_or(7),
             drawdown_threshold: args.drawdown_threshold.unwrap_or(Decimal::new(10, 2)),
         };
-        let strategies = ["scheduled", "drawdown"].map(|id| json!({"id":id, "version":"2.0.0"}));
+        let strategies = BUILTIN_STRATEGIES.map(StrategyMetadata::Builtin);
         (
             run(Strategies::Builtins(settings))?,
             strategies.into(),
@@ -195,7 +200,10 @@ fn simulate(args: &ReplayArgs) -> Result<Report, String> {
         schema: "quant-trellis.replay.v2",
         instrument: "BTC/USDT",
         settings: Settings { fee_rate, builtins },
-        engine: json!({"version":env!("CARGO_PKG_VERSION"), "executable_sha256":sha256(&read(&executable)?)}),
+        engine: EngineIdentity {
+            version: env!("CARGO_PKG_VERSION"),
+            executable_sha256: sha256(&read(&executable)?),
+        },
         candles_sha256,
         deposits_sha256,
         strategies,

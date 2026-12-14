@@ -129,6 +129,43 @@ fn rejects_invalid_decisions_and_exceptions_at_the_callback_candle() {
 }
 
 #[test]
+fn action_must_be_a_string_and_match_the_exact_decision_shape() {
+    let files = TempFiles::new();
+    for decision in [
+        "{'action': 0, 'notional_usdt': '100', 'reason': 'entry'}",
+        "{'action': 1, 'quantity_btc': '0.01', 'reason': 'exit'}",
+        "{'action': 2, 'reason': 'wait'}",
+        "{'action': True, 'reason': 'wait'}",
+        "{'action': 'hold', 'notional_usdt': None, 'reason': 'wait'}",
+        "{'action': 'buy', 'quantity_btc': '1', 'reason': 'entry'}",
+        "{'action': 'sell', 'quantity_btc': '1', 'extra': 'x', 'reason': 'exit'}",
+    ] {
+        let path = files.strategy(&format!("def on_close(ctx):\n    return {decision}\n"));
+        assert_failure(&path, &["candle 0", "invalid Python strategy decision"]);
+    }
+}
+
+#[test]
+fn uncaught_thread_exception_prevents_a_success_result() {
+    let files = TempFiles::new();
+    let path = files.strategy(
+        r"
+import threading
+
+def calculate():
+    raise ValueError('indicator failed')
+
+def on_close(context):
+    thread = threading.Thread(target=calculate)
+    thread.start()
+    thread.join()
+    return {'action': 'hold', 'reason': 'Wait'}
+",
+    );
+    assert_failure(&path, &["candle 0", "ValueError: indicator failed"]);
+}
+
+#[test]
 fn bounds_callback_and_shutdown_time_and_publishes_no_result() {
     let files = TempFiles::new();
     let path = files.strategy("import time\ndef on_close(context):\n    time.sleep(60)\n");

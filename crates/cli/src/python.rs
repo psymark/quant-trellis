@@ -9,7 +9,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use trellis_replay::{Context, Decision, Strategy, sha256};
 
 const PROTOCOL_VERSION: u8 = 1;
@@ -18,11 +17,19 @@ const DEADLINE: Duration = Duration::from_secs(2);
 
 pub struct Worker {
     connection: Connection,
-    metadata: Value,
+}
+
+#[derive(Serialize)]
+pub struct Metadata {
+    api_version: u8,
+    pub id: String,
+    python: PythonIdentity,
+    source_sha256: String,
+    pub version: String,
 }
 
 impl Worker {
-    pub fn start(python: &Path, source: &[u8]) -> Result<Self, String> {
+    pub fn start(python: &Path, source: &[u8]) -> Result<(Self, Metadata), String> {
         if source.len() >= MAX_MESSAGE_BYTES {
             return Err("Python strategy source exceeds the worker message limit".into());
         }
@@ -41,21 +48,14 @@ impl Worker {
         }
         semver::Version::parse(&strategy.version)
             .map_err(|error| format!("STRATEGY_VERSION must be a semantic version: {error}"))?;
-        let metadata = json!({
-            "id": strategy.id,
-            "version": strategy.version,
-            "api_version": strategy.api_version,
-            "source_sha256": sha256(source),
-            "python": python,
-        });
-        Ok(Self {
-            connection,
-            metadata,
-        })
-    }
-
-    pub fn metadata(&self) -> Value {
-        self.metadata.clone()
+        let metadata = Metadata {
+            id: strategy.id,
+            version: strategy.version,
+            api_version: strategy.api_version,
+            source_sha256: sha256(source),
+            python,
+        };
+        Ok((Self { connection }, metadata))
     }
 
     pub fn finish(mut self) -> Result<(), String> {
@@ -127,9 +127,9 @@ struct StrategyIdentity {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct PythonIdentity {
-    version: String,
     build: String,
     executable_sha256: String,
+    version: String,
 }
 
 struct Connection {

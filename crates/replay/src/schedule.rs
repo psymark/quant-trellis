@@ -9,15 +9,14 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ReplayError,
     arithmetic::check_posting_precision,
-    input::{read_decimal, read_timestamp},
+    input::{Record, object, read_decimal, read_timestamp},
     market::serialize_timestamp,
 };
 
 const SCHEMA: &str = "quant-trellis.deposits.v1";
 const CURRENCY: &str = "USDT";
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DepositFile {
     pub schema: String,
     pub currency: String,
@@ -26,8 +25,29 @@ pub struct DepositFile {
     pub deposits: Vec<Deposit>,
 }
 
+impl<'de> Deserialize<'de> for DepositFile {
+    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            schema: String,
+            currency: String,
+            label: Option<String>,
+            deposits: Vec<Deposit>,
+        }
+
+        let fields: Fields = object(source)?;
+        Ok(Self {
+            schema: fields.schema,
+            currency: fields.currency,
+            label: fields.label,
+            deposits: fields.deposits,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(try_from = "DepositInput")]
+#[serde(try_from = "Record<DepositInput>")]
 pub struct Deposit {
     pub id: String,
     #[serde(serialize_with = "serialize_timestamp")]
@@ -43,10 +63,10 @@ struct DepositInput {
     amount: String,
 }
 
-impl TryFrom<DepositInput> for Deposit {
+impl TryFrom<Record<DepositInput>> for Deposit {
     type Error = String;
 
-    fn try_from(input: DepositInput) -> Result<Self, Self::Error> {
+    fn try_from(Record(input): Record<DepositInput>) -> Result<Self, Self::Error> {
         let subject = format!("deposit {:?}", input.id);
         Ok(Self {
             id: input.id,
@@ -59,13 +79,13 @@ impl TryFrom<DepositInput> for Deposit {
 impl DepositFile {
     pub fn validate(&self, final_close: Timestamp) -> Result<(), ReplayError> {
         if self.schema != SCHEMA {
-            return Err(ReplayError::InvalidInput(format!(
+            return Err(ReplayError::InvalidDeposits(format!(
                 "expected deposit schema {SCHEMA}, got {:?}",
                 self.schema
             )));
         }
         if self.currency != CURRENCY {
-            return Err(ReplayError::InvalidInput(format!(
+            return Err(ReplayError::InvalidDeposits(format!(
                 "expected deposit currency {CURRENCY}, got {:?}",
                 self.currency
             )));
@@ -74,7 +94,7 @@ impl DepositFile {
         let mut ids = BTreeSet::new();
         for (index, deposit) in self.deposits.iter().enumerate() {
             let error = |message: &str| {
-                ReplayError::InvalidInput(format!(
+                ReplayError::InvalidDeposits(format!(
                     "deposit row {} ({:?}): {message}",
                     index.saturating_add(1),
                     deposit.id

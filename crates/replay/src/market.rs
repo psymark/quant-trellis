@@ -7,15 +7,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use crate::{
     ReplayError,
     arithmetic::check_posting_precision,
-    input::{read_decimal, read_timestamp},
+    input::{Record, object, read_decimal, read_timestamp},
     sha256,
 };
 
 const SCHEMA: &str = "quant-trellis.candles.v1";
 const INSTRUMENT: &str = "BTC/USDT";
+// Jiff also supports negative years, outside our four-digit RFC 3339 grammar.
+const FIRST_RFC3339_SECOND: i64 = -62_167_219_200; // 0000-01-01T00:00:00Z
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CandleFile {
     pub schema: String,
     pub instrument: String,
@@ -23,18 +24,61 @@ pub struct CandleFile {
     pub source: CandleSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    #[serde(deserialize_with = "read_candles")]
     pub candles: Vec<Candle>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CandleSource {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub csv_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp_unit: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for CandleFile {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            schema: String,
+            instrument: String,
+            interval: String,
+            source: CandleSource,
+            label: Option<String>,
+            #[serde(deserialize_with = "read_candles")]
+            candles: Vec<Candle>,
+        }
+
+        let fields: Fields = object(source)?;
+        Ok(Self {
+            schema: fields.schema,
+            instrument: fields.instrument,
+            interval: fields.interval,
+            source: fields.source,
+            label: fields.label,
+            candles: fields.candles,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for CandleSource {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            kind: String,
+            csv_sha256: Option<String>,
+            timestamp_unit: Option<String>,
+        }
+
+        let fields: Fields = object(source)?;
+        Ok(Self {
+            kind: fields.kind,
+            csv_sha256: fields.csv_sha256,
+            timestamp_unit: fields.timestamp_unit,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,42 +126,61 @@ impl CandleInput {
 }
 
 fn read_candles<'de, D: Deserializer<'de>>(source: D) -> Result<Vec<Candle>, D::Error> {
-    Vec::<CandleInput>::deserialize(source)?
-        .into_iter()
-        .enumerate()
-        .map(|(index, candle)| candle.into_candle(index).map_err(de::Error::custom))
-        .collect()
+    struct Candles;
+
+    impl<'de> de::Visitor<'de> for Candles {
+        type Value = Vec<Candle>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of candles")
+        }
+
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+            let mut candles = Vec::new();
+            while let Some(Record(row)) = rows.next_element::<Record<CandleInput>>()? {
+                candles.push(row.into_candle(candles.len()).map_err(de::Error::custom)?);
+            }
+            Ok(candles)
+        }
+    }
+
+    source.deserialize_seq(Candles)
 }
 
 impl CandleFile {
     pub fn validate(&self) -> Result<&Candle, ReplayError> {
         if self.schema != SCHEMA {
-            return Err(ReplayError::InvalidInput(format!(
+            return Err(ReplayError::InvalidCandles(format!(
                 "expected candle schema {SCHEMA}, got {:?}",
                 self.schema
             )));
         }
         if self.instrument != INSTRUMENT {
-            return Err(ReplayError::InvalidInput(format!(
+            return Err(ReplayError::InvalidCandles(format!(
                 "expected instrument {INSTRUMENT}, got {:?}",
                 self.instrument
             )));
         }
-        self.source.validate().map_err(ReplayError::InvalidInput)?;
-        let interval = interval_seconds(&self.interval).map_err(ReplayError::InvalidInput)?;
+        self.source
+            .validate()
+            .map_err(ReplayError::InvalidCandles)?;
+        let interval = interval_seconds(&self.interval).map_err(ReplayError::InvalidCandles)?;
         let last = self
             .candles
             .last()
-            .ok_or_else(|| ReplayError::InvalidInput("candle list is empty".into()))?;
+            .ok_or_else(|| ReplayError::InvalidCandles("candle list is empty".into()))?;
 
         let mut previous_close = None;
         for (index, candle) in self.candles.iter().enumerate() {
             let error = |message: &str| {
-                ReplayError::InvalidInput(format!(
+                ReplayError::InvalidCandles(format!(
                     "{}: {message}",
                     candle_subject(index, candle.label.as_deref())
                 ))
             };
+            if candle.open_time.as_second() < FIRST_RFC3339_SECOND {
+                return Err(error("open_time precedes 0000-01-01 UTC"));
+            }
             if candle.open_time.subsec_nanosecond() != 0
                 || candle.open_time.as_second().checked_rem(interval) != Some(0)
             {

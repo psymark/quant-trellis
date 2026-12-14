@@ -1,5 +1,7 @@
 //! The replay trace. Event links refer to one-based positions in the trace.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::{Serialize, Serializer, ser};
@@ -38,13 +40,19 @@ pub struct PortfolioSummary {
 #[serde(transparent)]
 pub struct EventId(pub usize);
 
+impl std::fmt::Display for EventId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Event {
     pub id: EventId,
     #[serde(serialize_with = "write_timestamp")]
     pub time: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub portfolio: Option<String>,
+    pub portfolio: Option<Arc<str>>,
     #[serde(flatten)]
     pub kind: EventKind,
 }
@@ -127,8 +135,7 @@ pub enum EventKind {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectionReason {
     ZeroQuantity,
     ZeroGross,
@@ -136,22 +143,42 @@ pub enum RejectionReason {
     InsufficientBtc,
 }
 
-impl RejectionReason {
-    pub(crate) fn code(self) -> &'static str {
-        match self {
+impl std::fmt::Display for RejectionReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
             Self::ZeroQuantity => "zero_quantity",
             Self::ZeroGross => "zero_gross",
             Self::InsufficientCash => "insufficient_cash",
             Self::InsufficientBtc => "insufficient_btc",
-        }
+        })
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
+impl Serialize for RejectionReason {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asset {
     Usdt,
     Btc,
+}
+
+impl std::fmt::Display for Asset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Usdt => "USDT",
+            Self::Btc => "BTC",
+        })
+    }
+}
+
+impl Serialize for Asset {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 #[derive(Debug, Serialize)]

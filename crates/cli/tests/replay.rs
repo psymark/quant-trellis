@@ -219,3 +219,17 @@ fn programmable_workflow() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn python_text_includes_the_partial_sale_and_final_balances() {
+    let text = output(
+        replay("programmable-replay")
+            .arg("--strategy")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/staged_entry.py")),
+    );
+    assert!(text.contains(r#"Strategy "staged-entry" v1.0.0"#));
+    assert!(text.contains("decision action=sell candle_close_id=#"));
+    assert!(text.contains(r#"quantity_btc=0.004 reason="Reduce after recovery""#));
+    assert!(text.contains("price=12000 quantity_btc=0.00400000 side=sell"));
+    assert!(text.contains("cash_usdt=146.02002424 equity_usdt=271.80260424"));
+}

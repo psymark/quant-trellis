@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::Candle;
+use crate::{Candle, RejectionReason, input::Record};
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Builtins {
@@ -26,11 +26,25 @@ pub struct Balances {
     pub btc: Decimal,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Buy,
     Sell,
+}
+
+impl std::fmt::Display for Side {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Buy => "buy",
+            Self::Sell => "sell",
+        })
+    }
+}
+
+impl Serialize for Side {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -45,13 +59,17 @@ pub enum Outcome {
     },
     Rejected {
         side: Side,
-        reason: &'static str,
+        reason: RejectionReason,
     },
 }
 
 /// Retain the original strings until the engine checks precision and sizing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    try_from = "Record<DecisionInput>"
+)]
 pub enum Decision {
     Buy {
         notional_usdt: String,
@@ -64,6 +82,49 @@ pub enum Decision {
     Hold {
         reason: String,
     },
+}
+
+// Deserializing an enum tag directly also accepts numeric variant indices.
+// Require an actual string and distinguish an absent size from an explicit null.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionInput {
+    action: String,
+    reason: String,
+    #[serde(default, deserialize_with = "size")]
+    notional_usdt: Option<String>,
+    #[serde(default, deserialize_with = "size")]
+    quantity_btc: Option<String>,
+}
+
+fn size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+impl TryFrom<Record<DecisionInput>> for Decision {
+    type Error = &'static str;
+
+    fn try_from(Record(input): Record<DecisionInput>) -> Result<Self, Self::Error> {
+        let reason = input.reason;
+        match (
+            input.action.as_str(),
+            input.notional_usdt,
+            input.quantity_btc,
+        ) {
+            ("buy", Some(notional_usdt), None) => Ok(Self::Buy {
+                notional_usdt,
+                reason,
+            }),
+            ("sell", None, Some(quantity_btc)) => Ok(Self::Sell {
+                quantity_btc,
+                reason,
+            }),
+            ("hold", None, None) => Ok(Self::Hold { reason }),
+            _ => Err(
+                "expected buy with notional_usdt, sell with quantity_btc, or hold without a size",
+            ),
+        }
+    }
 }
 
 pub trait Strategy {

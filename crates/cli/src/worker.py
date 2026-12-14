@@ -8,6 +8,7 @@ sys.path[:] = [path for path in sys.path if path]
 import hashlib
 import json
 import os
+import threading
 import types
 
 PROTOCOL_VERSION = 1
@@ -95,12 +96,17 @@ def run(requests, responses):
             raise ValueError(f"invalid Python strategy decision: {error}") from error
 
 
-def abort_on_unraisable(error, report=sys.__unraisablehook__, exit_process=os._exit):
-    # Keep the reporting and exit functions available during interpreter teardown.
-    try:
-        report(error)
-    finally:
-        exit_process(1)
+def fatal_hook(report):
+    # Capture both functions while the interpreter is fully initialized.
+    exit_process = os._exit
+
+    def abort(error):
+        try:
+            report(error)
+        finally:
+            exit_process(1)
+
+    return abort
 
 
 def main():
@@ -111,7 +117,9 @@ def main():
         with open(os.devnull, "rb") as unused_input:
             os.dup2(unused_input.fileno(), 0)
         os.environ.pop("PATH", None)
-        sys.unraisablehook = abort_on_unraisable
+        sys.unraisablehook = fatal_hook(sys.__unraisablehook__)
+        # Thread.join() does not propagate exceptions back to the callback.
+        threading.excepthook = fatal_hook(threading.__excepthook__)
         try:
             run(requests, responses)
         except BaseException as error:

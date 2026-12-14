@@ -1,6 +1,6 @@
 //! Merge deposits, market events, and strategy decisions in event time.
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::Arc};
 
 use jiff::Timestamp;
 use rust_decimal::Decimal;
@@ -16,6 +16,8 @@ use crate::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReplayError {
+    InvalidCandles(String),
+    InvalidDeposits(String),
     InvalidInput(String),
     Arithmetic(&'static str),
     /// The engine broke one of its own invariants.
@@ -25,7 +27,9 @@ pub enum ReplayError {
 impl fmt::Display for ReplayError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidInput(message) => formatter.write_str(message),
+            Self::InvalidCandles(message)
+            | Self::InvalidDeposits(message)
+            | Self::InvalidInput(message) => formatter.write_str(message),
             Self::Arithmetic(operation) => {
                 write!(formatter, "decimal arithmetic failed while {operation}")
             }
@@ -43,80 +47,109 @@ pub fn replay(
     fee_rate: Decimal,
     strategies: Strategies<'_>,
 ) -> Result<ReplayResult, ReplayError> {
-    let final_candle = market.validate()?;
-    schedule.validate(final_candle.close_time)?;
-    check_posting_precision("fee_rate", fee_rate).map_err(ReplayError::InvalidInput)?;
-    if !(Decimal::ZERO..Decimal::ONE).contains(&fee_rate) {
-        return Err(ReplayError::InvalidInput(
-            "fee_rate must be non-negative and less than one".into(),
-        ));
-    }
+    ReplayInputs::new(market, schedule, fee_rate)?.run(strategies)
+}
 
-    let mut portfolios: Vec<_> = Runner::new(strategies)?
-        .into_iter()
-        .map(Portfolio::new)
-        .collect();
-    let deposits = schedule.credit_order();
-    let mut remaining = deposits.as_slice();
-    let mut trace = Trace::default();
+/// Validated, borrowed inputs can be reused across runs. The CLI constructs these
+/// before starting a worker so invalid files never execute a strategy.
+pub struct ReplayInputs<'a> {
+    candles: &'a [Candle],
+    final_candle: &'a Candle,
+    deposits: Vec<&'a Deposit>,
+    fee_rate: Decimal,
+}
 
-    for (index, candle) in market.candles.iter().enumerate() {
-        credit_through(
-            candle.open_time,
-            &mut remaining,
-            &mut portfolios,
-            &mut trace,
-        )?;
-        let name = candle.name(index);
-        let open_id = trace.record(
-            candle.open_time,
-            None,
-            EventKind::CandleOpen {
-                candle_index: index,
-                candle: name.clone(),
-                open: candle.open,
-            },
-        );
-        for portfolio in &mut portfolios {
-            portfolio.fill_at_open(candle, open_id, fee_rate, &mut trace)?;
+impl<'a> ReplayInputs<'a> {
+    pub fn new(
+        market: &'a CandleFile,
+        schedule: &'a DepositFile,
+        fee_rate: Decimal,
+    ) -> Result<Self, ReplayError> {
+        let final_candle = market.validate()?;
+        schedule.validate(final_candle.close_time)?;
+        check_posting_precision("fee_rate", fee_rate).map_err(ReplayError::InvalidInput)?;
+        if !(Decimal::ZERO..Decimal::ONE).contains(&fee_rate) {
+            return Err(ReplayError::InvalidInput(
+                "fee_rate must be non-negative and less than one".into(),
+            ));
         }
 
-        credit_through(
-            candle.close_time,
-            &mut remaining,
-            &mut portfolios,
-            &mut trace,
-        )?;
-        let close_id = trace.record(
-            candle.close_time,
-            None,
-            EventKind::CandleClose {
-                candle_index: index,
-                candle: name,
-                open_time: candle.open_time,
-                open: candle.open,
-                high: candle.high,
-                low: candle.low,
-                close: candle.close,
-                volume: candle.volume,
-            },
-        );
-        for portfolio in &mut portfolios {
-            portfolio.decide_at_close(index, candle, close_id, fee_rate, &mut trace)?;
-        }
+        Ok(Self {
+            candles: &market.candles,
+            final_candle,
+            deposits: schedule.credit_order(),
+            fee_rate,
+        })
     }
 
-    for portfolio in &mut portfolios {
-        portfolio.end(final_candle.close_time, &mut trace);
+    pub fn run(&self, strategies: Strategies<'_>) -> Result<ReplayResult, ReplayError> {
+        let fee_rate = self.fee_rate;
+        let final_candle = self.final_candle;
+        let mut portfolios: Vec<_> = Runner::new(strategies)?
+            .into_iter()
+            .map(Portfolio::new)
+            .collect();
+        let mut remaining = self.deposits.as_slice();
+        let mut trace = Trace::default();
+
+        for (index, candle) in self.candles.iter().enumerate() {
+            credit_through(
+                candle.open_time,
+                &mut remaining,
+                &mut portfolios,
+                &mut trace,
+            )?;
+            let name = candle.name(index);
+            let open_id = trace.record(
+                candle.open_time,
+                None,
+                EventKind::CandleOpen {
+                    candle_index: index,
+                    candle: name.clone(),
+                    open: candle.open,
+                },
+            );
+            for portfolio in &mut portfolios {
+                portfolio.fill_at_open(candle, open_id, fee_rate, &mut trace)?;
+            }
+
+            credit_through(
+                candle.close_time,
+                &mut remaining,
+                &mut portfolios,
+                &mut trace,
+            )?;
+            let close_id = trace.record(
+                candle.close_time,
+                None,
+                EventKind::CandleClose {
+                    candle_index: index,
+                    candle: name,
+                    open_time: candle.open_time,
+                    open: candle.open,
+                    high: candle.high,
+                    low: candle.low,
+                    close: candle.close,
+                    volume: candle.volume,
+                },
+            );
+            for portfolio in &mut portfolios {
+                portfolio.decide_at_close(index, candle, close_id, fee_rate, &mut trace)?;
+            }
+        }
+
+        for portfolio in &mut portfolios {
+            portfolio.end(final_candle.close_time, &mut trace);
+        }
+        let portfolios = portfolios
+            .into_iter()
+            .map(|portfolio| portfolio.into_result(final_candle.close))
+            .collect::<Result<_, _>>()?;
+        Ok(ReplayResult {
+            events: trace.events,
+            portfolios,
+        })
     }
-    let portfolios = portfolios
-        .into_iter()
-        .map(|portfolio| portfolio.into_result(final_candle.close))
-        .collect::<Result<_, _>>()?;
-    Ok(ReplayResult {
-        events: trace.events,
-        portfolios,
-    })
 }
 
 fn credit_through(
@@ -138,6 +171,7 @@ fn credit_through(
 }
 
 struct Portfolio<'a> {
+    id: Arc<str>,
     strategy: Runner<'a>,
     ledger: Ledger,
     pending: Option<(EventId, Order)>,
@@ -147,6 +181,7 @@ struct Portfolio<'a> {
 impl<'a> Portfolio<'a> {
     fn new(strategy: Runner<'a>) -> Self {
         Self {
+            id: Arc::from(strategy.id()),
             strategy,
             ledger: Ledger::default(),
             pending: None,
@@ -159,7 +194,7 @@ impl<'a> Portfolio<'a> {
         let posting = self.ledger.deposit(deposit.amount, deposit_id)?;
         trace.record_group(
             deposit.time,
-            self.strategy.id(),
+            &self.id,
             [
                 EventKind::Deposit {
                     deposit_id: deposit.id.clone(),
@@ -188,7 +223,7 @@ impl<'a> Portfolio<'a> {
             previous_order: self.previous_order.as_ref(),
         };
         let decision = self.strategy.decide(&context)?;
-        let id = self.strategy.id();
+        let id = &self.id;
         let order = to_order(&decision, id, &context)?;
         let decision_id = trace.record(
             candle.close_time,
@@ -229,7 +264,7 @@ impl<'a> Portfolio<'a> {
                 } => {
                     events.record(
                         time,
-                        Some(self.strategy.id()),
+                        Some(&self.id),
                         EventKind::Rejection {
                             decision_id,
                             candle_open_id,
@@ -246,7 +281,7 @@ impl<'a> Portfolio<'a> {
                     );
                     Outcome::Rejected {
                         side: trade.side,
-                        reason: reason.code(),
+                        reason,
                     }
                 }
             },
@@ -273,7 +308,7 @@ impl<'a> Portfolio<'a> {
         let [gross, btc, fee] = self.ledger.fill(trade, fill_id, fee_id)?;
         events.record_group(
             time,
-            self.strategy.id(),
+            &self.id,
             [
                 EventKind::Fill {
                     decision_id,
@@ -310,7 +345,7 @@ impl<'a> Portfolio<'a> {
         if let Some((decision_id, order)) = self.pending.take() {
             trace.record(
                 time,
-                Some(self.strategy.id()),
+                Some(&self.id),
                 EventKind::Unfilled {
                     decision_id,
                     side: order.side(),
@@ -326,7 +361,7 @@ impl<'a> Portfolio<'a> {
         let equity_usdt = add_postings(cash_usdt, btc_value_usdt)
             .ok_or(ReplayError::Arithmetic("calculating final equity"))?;
         Ok(PortfolioResult {
-            strategy_id: self.strategy.id().into(),
+            strategy_id: self.id.to_string(),
             summary: PortfolioSummary {
                 cash_usdt,
                 btc,
@@ -355,12 +390,17 @@ impl Trace {
         std::array::from_fn(|offset| EventId(self.events.len() + offset + 1))
     }
 
-    fn record(&mut self, time: Timestamp, portfolio: Option<&str>, kind: EventKind) -> EventId {
+    fn record(
+        &mut self,
+        time: Timestamp,
+        portfolio: Option<&Arc<str>>,
+        kind: EventKind,
+    ) -> EventId {
         let [id] = self.next_ids();
         self.events.push(Event {
             id,
             time,
-            portfolio: portfolio.map(str::to_owned),
+            portfolio: portfolio.cloned(),
             kind,
         });
         id
@@ -369,7 +409,7 @@ impl Trace {
     fn record_group<const N: usize>(
         &mut self,
         time: Timestamp,
-        portfolio: &str,
+        portfolio: &Arc<str>,
         kinds: [EventKind; N],
     ) {
         for kind in kinds {

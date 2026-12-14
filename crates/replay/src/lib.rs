@@ -14,12 +14,13 @@ pub use arithmetic::format_eight_places;
 pub use contract::*;
 pub use input::read_decimal;
 pub use market::{Candle, CandleFile, CandleSource, import_binance};
-pub use replay::{ReplayError, replay};
+pub use replay::{ReplayError, ReplayInputs, replay};
 pub use result::{
     Asset, Event, EventId, EventKind, PortfolioResult, PortfolioSummary, Posting, RejectionReason,
     ReplayResult,
 };
 pub use schedule::{Deposit, DepositFile};
+pub use strategy::{BUILTIN_STRATEGIES, BuiltinIdentity};
 
 use sha2::{Digest, Sha256};
 

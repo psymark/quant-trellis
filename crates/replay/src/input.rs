@@ -2,8 +2,38 @@
 
 use jiff::Timestamp;
 use rust_decimal::Decimal;
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 
 use crate::arithmetic::{POSTING_PLACES, too_many_places};
+
+/// Serde structs also accept sequences. Require a map before decoding named fields,
+/// preserving duplicate-field errors and the caller's input path.
+pub(crate) fn object<'de, D, T>(source: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object with named fields")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    source.deserialize_map(Object(std::marker::PhantomData))
+}
+
+/// A named record inside a sequence or a conversion at the wire boundary.
+#[derive(serde::Deserialize)]
+#[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
+pub(crate) struct Record<T>(#[serde(deserialize_with = "object")] pub T);
 
 /// The most digits a `Decimal` coefficient can have.
 const MAX_DIGITS: usize = 29;
