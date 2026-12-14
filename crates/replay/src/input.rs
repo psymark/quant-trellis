@@ -11,7 +11,7 @@ const MAX_DIGITS: usize = 29;
 /// Read `-?[0-9]+(\.[0-9]+)?`. Keep the written scale when it fits a
 /// `Decimal`, otherwise drop trailing fractional zeros. Reject nonzero digits
 /// beyond the eighth decimal place.
-pub(crate) fn read_decimal(value: &str, subject: &str, field: &str) -> Result<Decimal, String> {
+pub fn read_decimal(value: &str, subject: &str, field: &str) -> Result<Decimal, String> {
     let invalid = || format!("{subject}: {field} cannot be read as an exact decimal");
     let (negative, digits) = match value.strip_prefix('-') {
         Some(digits) => (true, digits),
@@ -97,5 +97,57 @@ fn is_offset(offset: &str) -> bool {
         [b'Z' | b'z'] => true,
         [b'+' | b'-', h0, h1, b':', m0, m1] => at_most([h0, h1], b"23") && at_most([m0, m1], b"59"),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read_decimal, read_timestamp};
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn exact_decimal_grammar_and_padding() {
+        let parse = |value: &str| read_decimal(value, "row", "price");
+        for value in [
+            "",
+            " ",
+            " 1",
+            "1 ",
+            "+1",
+            "01e1",
+            "1_0",
+            ".5",
+            "1.",
+            "--1",
+            "１",
+            "0.000000001",
+        ] {
+            assert!(parse(value).is_err(), "{value:?}");
+        }
+        let padding = "0".repeat(1024);
+        assert_eq!(
+            parse(&format!("{padding}1.00000001{padding}")).unwrap(),
+            Decimal::new(100_000_001, 8)
+        );
+        assert!(parse(&format!("1.{padding}1")).is_err());
+    }
+
+    #[test]
+    fn timestamps_reject_leap_seconds_and_precision_loss() {
+        let parse = |value: &str| read_timestamp(value, "row", "time");
+        for value in [
+            "2026-01-01T23:59:60Z",
+            "2026-01-01T00:00:00.0000000001Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00+00:60",
+            "2026-01-01T00:00:00-24:00",
+            "2026-01-01T00:00:00",
+        ] {
+            assert!(parse(value).is_err(), "{value:?}");
+        }
+        assert_eq!(
+            parse("2026-01-01T01:00:00.123456789000+01:00").unwrap(),
+            parse("2026-01-01T00:00:00.123456789Z").unwrap()
+        );
     }
 }

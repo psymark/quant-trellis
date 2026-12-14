@@ -9,6 +9,7 @@ publish.workspace = true
 jiff.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 num-bigint.workspace = true

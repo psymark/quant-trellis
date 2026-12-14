@@ -1,0 +1,280 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects
+)]
+
+use jiff::Timestamp;
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+use trellis_replay::{Balances, CandleFile, Context, DepositFile, import_binance, sha256};
+
+const CANDLES: &str = include_str!("../../../fixtures/programmable-replay/candles.json");
+const DEPOSITS: &str = include_str!("../../../fixtures/programmable-replay/deposits.json");
+const BINANCE_MS: &[u8] =
+    b"1735603200000,10000.00000000,10500.01,9800.00,10001.01,12.54321000,1735689599999,0,0,0,0,0\n";
+const BINANCE_US: &[u8] = b"1735689600000000,10000.00000000,10500.01,9800.00,10001.01,12.54321000,1735775999999999,0,0,0,0,0\r\n";
+
+#[test]
+fn binance_import_normalizes_inclusive_closes_and_hashes_raw_bytes() {
+    for (bytes, unit, open, close) in [
+        (
+            BINANCE_MS,
+            "ms",
+            "2024-12-31T00:00:00Z",
+            "2025-01-01T00:00:00Z",
+        ),
+        (
+            BINANCE_US,
+            "us",
+            "2025-01-01T00:00:00Z",
+            "2025-01-02T00:00:00Z",
+        ),
+    ] {
+        let imported = import_binance(bytes, "1d", unit).unwrap();
+        let normalized = serde_json::to_value(imported).unwrap();
+        assert_eq!(
+            normalized,
+            json!({
+                "schema": "quant-trellis.candles.v1",
+                "instrument": "BTC/USDT",
+                "interval": "1d",
+                "source": {
+                    "kind": "binance_spot_csv",
+                    "csv_sha256": sha256(bytes),
+                    "timestamp_unit": unit
+                },
+                "candles": [{
+                    "open_time": open,
+                    "close_time": close,
+                    "open": "10000.00000000",
+                    "high": "10500.01",
+                    "low": "9800.00",
+                    "close": "10001.01",
+                    "volume": "12.54321000"
+                }]
+            })
+        );
+        let reread: CandleFile = serde_json::from_value(normalized).unwrap();
+        assert_eq!(
+            reread.validate().unwrap().close_time,
+            close.parse().unwrap()
+        );
+    }
+}
+
+#[test]
+fn binance_import_rejects_wrong_units_intervals_and_incomplete_rows() {
+    assert!(import_binance(BINANCE_MS, "1d", "us").is_err());
+    assert!(import_binance(BINANCE_US, "1d", "ms").is_err());
+    assert!(import_binance(BINANCE_MS, "1d", "ns").is_err());
+    assert!(import_binance(BINANCE_MS, "1h", "ms").is_err());
+    assert!(import_binance(BINANCE_MS, "2d", "ms").is_err());
+    assert!(import_binance(b"", "1d", "ms").is_err());
+    for suffix in [",0,0,0,0\n", ",0,0,0,0,\n", ",0,0,0,0,0,0\n"] {
+        let row = format!("1735603200000,10000,10500,9800,10000,12,1735689599999{suffix}");
+        let error = import_binance(row.as_bytes(), "1d", "ms").unwrap_err();
+        assert!(error.contains("CSV row 1"), "{error}");
+        assert!(error.contains("12 nonempty columns"), "{error}");
+    }
+
+    let overflow = b"1735603200000,10000,10500,9800,10000,12,9223372036854775807,0,0,0,0,0\n";
+    let error = import_binance(overflow, "1d", "ms").unwrap_err();
+    assert!(error.contains("CSV row 1: invalid close_time"), "{error}");
+}
+
+#[test]
+fn binance_import_requires_adjacent_distinct_ordered_candles() {
+    let before = "1735516800000,10000,10500,9800,10000,12,1735603199999,0,0,0,0,0\n";
+    let first = std::str::from_utf8(BINANCE_MS).unwrap();
+    let adjacent = [before, first].concat();
+    assert_eq!(
+        import_binance(adjacent.as_bytes(), "1d", "ms")
+            .unwrap()
+            .candles
+            .len(),
+        2
+    );
+    let after_gap = "1735776000000,10000,10500,9800,10000,12,1735862399999,0,0,0,0,0\n";
+    for second in [first, before, after_gap] {
+        let csv = [first, second].concat();
+        let error = import_binance(csv.as_bytes(), "1d", "ms").unwrap_err();
+        assert!(error.contains("candle row 2"), "{error}");
+        assert!(error.contains("previous candle's close_time"), "{error}");
+    }
+}
+
+#[test]
+fn canonical_candles_check_timestamps_and_ohlcv() {
+    for (field, value, diagnostic) in [
+        ("open_time", "2026-01-01T00:00:00.001Z", "aligned"),
+        ("close_time", "2026-01-02T01:00:00Z", "plus one interval"),
+        ("open", "0", "open must be positive"),
+        ("high", "-1", "high must be positive"),
+        ("low", "0", "low must be positive"),
+        ("close", "-1", "close must be positive"),
+        ("high", "9999", "high must be at or above"),
+        ("low", "10001", "low must be at or below"),
+        ("volume", "-0.01", "volume must be nonnegative"),
+    ] {
+        let mut fixture: Value = serde_json::from_str(CANDLES).unwrap();
+        fixture["candles"][0][field] = json!(value);
+        let market: CandleFile = serde_json::from_value(fixture).unwrap();
+        let error = market.validate().unwrap_err().to_string();
+        assert!(error.contains("candle row 1"), "{error}");
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
+fn canonical_candles_use_strict_decimal_and_timestamp_grammar() {
+    for field in ["open", "high", "low", "close", "volume"] {
+        let mut fixture: Value = serde_json::from_str(CANDLES).unwrap();
+        fixture["candles"][0][field] = json!(10000);
+        assert!(
+            serde_json::from_value::<CandleFile>(fixture).is_err(),
+            "{field}"
+        );
+    }
+    for (field, value) in [
+        ("high", json!("1e5")),
+        ("low", json!("1_000")),
+        ("low", json!("1.123456789")),
+        ("close_time", json!("2026-01-02T00:00:00.0000000001Z")),
+        ("open_time", json!("2026-01-01T00:00Z")),
+        ("open_time", json!("2026-01-01T00:00:00")),
+        ("open_time", json!("2026-01-01T00:00:00Z[UTC]")),
+        ("open_time", json!("2026-01-01T00:00:00+24:00")),
+        ("open_time", json!("2026-01-01T00:00:00+00:60")),
+        ("unexpected", json!(true)),
+    ] {
+        let mut fixture: Value = serde_json::from_str(CANDLES).unwrap();
+        fixture["candles"][0][field] = value;
+        assert!(
+            serde_json::from_value::<CandleFile>(fixture).is_err(),
+            "{field}"
+        );
+    }
+
+    let mut fixture: Value = serde_json::from_str(CANDLES).unwrap();
+    let mut invalid_file = fixture.clone();
+    invalid_file["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<CandleFile>(invalid_file).is_err());
+    let mut invalid_source = fixture.clone();
+    invalid_source["source"]["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<CandleFile>(invalid_source).is_err());
+    let zeros = "0".repeat(64);
+    fixture["candles"][0]["open"] = json!(format!("{zeros}10000.00000001{zeros}"));
+    let market: CandleFile = serde_json::from_value(fixture.clone()).unwrap();
+    assert_eq!(market.candles[0].open.to_string(), "10000.00000001");
+    fixture["candles"][0]["open"] = json!(format!("10000.{zeros}1"));
+    let error = serde_json::from_value::<CandleFile>(fixture).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("candle row 1: open must have at most 8 decimal places"),
+        "{error}"
+    );
+}
+
+#[test]
+fn candle_context_has_normalized_utc_and_ohlcv_without_labels() {
+    let mut fixture: Value = serde_json::from_str(CANDLES).unwrap();
+    fixture["candles"][0]["label"] = json!("First candle");
+    fixture["candles"][0]["open_time"] = json!("2026-01-01T01:00:00+01:00");
+    fixture["candles"][0]["high"] = json!("10500.000000000");
+    let market: CandleFile = serde_json::from_value(fixture).unwrap();
+    market.validate().unwrap();
+    let context = Context {
+        candle_index: 0,
+        candle: &market.candles[0],
+        portfolio: Balances::default(),
+        fee_rate: Decimal::ZERO,
+        previous_order: None,
+    };
+    assert_eq!(
+        serde_json::to_value(context).unwrap()["candle"],
+        json!({
+            "open_time":"2026-01-01T00:00:00Z",
+            "close_time":"2026-01-02T00:00:00Z",
+            "open":"10000",
+            "high":"10500.000000000",
+            "low":"9800",
+            "close":"10000",
+            "volume":"12.5"
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(market).unwrap()["candles"][0]["label"],
+        "First candle"
+    );
+}
+
+#[test]
+fn deposits_are_independent_credits_through_final_close() {
+    let mut fixture: Value = serde_json::from_str(DEPOSITS).unwrap();
+    let final_close: Timestamp = "2026-01-05T00:00:00Z".parse().unwrap();
+    fixture["deposits"] = json!([]);
+    let empty: DepositFile = serde_json::from_value(fixture.clone()).unwrap();
+    empty.validate(final_close).unwrap();
+
+    fixture["deposits"] = json!([
+        {"id": "final", "time": "2026-01-05T01:00:00+01:00", "amount": "1.25"},
+        {"id": "early", "time": "2025-12-30T00:00:00Z", "amount": "50"}
+    ]);
+    let valid: DepositFile = serde_json::from_value(fixture.clone()).unwrap();
+    valid.validate(final_close).unwrap();
+    assert_eq!(
+        serde_json::to_value(valid).unwrap()["deposits"][0],
+        json!({"id": "final", "time": "2026-01-05T00:00:00Z", "amount": "1.25"})
+    );
+
+    for (field, value, diagnostic) in [
+        ("id", "final", "duplicate deposit id"),
+        ("id", "", "id must be nonempty"),
+        ("amount", "0", "amount must be positive"),
+        ("amount", "-1", "amount must be positive"),
+        (
+            "time",
+            "2026-01-05T00:00:00.000000001Z",
+            "after the final candle close",
+        ),
+    ] {
+        let mut invalid = fixture.clone();
+        invalid["deposits"][1][field] = json!(value);
+        let deposits: DepositFile = serde_json::from_value(invalid).unwrap();
+        let error = deposits.validate(final_close).unwrap_err().to_string();
+        assert!(error.contains("deposit row 2"), "{error}");
+        assert!(error.contains(diagnostic), "{error}");
+    }
+    fixture["deposits"][0]["purchase_budget"] = json!("100");
+    assert!(serde_json::from_value::<DepositFile>(fixture).is_err());
+}
+
+#[test]
+fn deposit_input_errors_identify_the_record_and_field() {
+    let mut fixture: Value = serde_json::from_str(DEPOSITS).unwrap();
+    for (field, value, diagnostic) in [
+        ("time", "2025-12-31T23:59:60Z", "leap second"),
+        (
+            "time",
+            "2026-01-02T00:00:00.0000000001Z",
+            "beyond the ninth place",
+        ),
+        ("amount", "1.000000001", "at most 8 decimal places"),
+    ] {
+        let mut invalid = fixture.clone();
+        invalid["deposits"][0][field] = json!(value);
+        let error = serde_json::from_value::<DepositFile>(invalid)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("deposit \"d1\": {field}")),
+            "{error}"
+        );
+        assert!(error.contains(diagnostic), "{error}");
+    }
+    fixture["deposits"][0]["amount"] = json!(250);
+    assert!(serde_json::from_value::<DepositFile>(fixture).is_err());
+}

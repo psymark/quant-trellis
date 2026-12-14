@@ -1,0 +1,16 @@
+{
+  "schema": "quant-trellis.deposits.v1",
+  "currency": "USDT",
+  "deposits": [
+    {
+      "id": "c2",
+      "time": "2026-01-01T00:00:00Z",
+      "amount": "110"
+    },
+    {
+      "id": "c1",
+      "time": "2026-01-01T00:00:00Z",
+      "amount": "110"
+    }
+  ]
+}

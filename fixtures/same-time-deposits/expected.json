@@ -1,0 +1,357 @@
+{
+  "schema": "quant-trellis.replay.v2",
+  "instrument": "BTC/USDT",
+  "settings": {
+    "fee_rate": "0.01",
+    "buy_budget_usdt": "100",
+    "scheduled_every": 7,
+    "drawdown_threshold": "0.10"
+  },
+  "engine": {
+    "executable_sha256": "<executable_sha256>",
+    "version": "0.1.0"
+  },
+  "candles_sha256": "43892e8e8ad48dca827044006447ad5df45e25ccec82d138e85ebc98b90f9d46",
+  "deposits_sha256": "059ffb7945775216d576b89c6e15665f4c3765ec0d84205c9f90bf703b5e9e85",
+  "strategies": [
+    {
+      "id": "scheduled",
+      "version": "2.0.0"
+    },
+    {
+      "id": "drawdown",
+      "version": "2.0.0"
+    }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "deposit",
+      "deposit_id": "c2",
+      "amount": "110.00000000",
+      "posting_id": 2
+    },
+    {
+      "id": 2,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "cause_id": 1,
+      "balance_after": "110.00000000"
+    },
+    {
+      "id": 3,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "deposit",
+      "deposit_id": "c2",
+      "amount": "110.00000000",
+      "posting_id": 4
+    },
+    {
+      "id": 4,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "cause_id": 3,
+      "balance_after": "110.00000000"
+    },
+    {
+      "id": 5,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "deposit",
+      "deposit_id": "c1",
+      "amount": "110.00000000",
+      "posting_id": 6
+    },
+    {
+      "id": 6,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "cause_id": 5,
+      "balance_after": "220.00000000"
+    },
+    {
+      "id": 7,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "deposit",
+      "deposit_id": "c1",
+      "amount": "110.00000000",
+      "posting_id": 8
+    },
+    {
+      "id": 8,
+      "time": "2026-01-01T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "110.00000000",
+      "cause_id": 7,
+      "balance_after": "220.00000000"
+    },
+    {
+      "id": 9,
+      "time": "2026-01-01T00:00:00Z",
+      "kind": "candle_open",
+      "candle_index": 0,
+      "candle": "A",
+      "open": "10000"
+    },
+    {
+      "id": 10,
+      "time": "2026-01-02T00:00:00Z",
+      "kind": "candle_close",
+      "candle_index": 0,
+      "candle": "A",
+      "open_time": "2026-01-01T00:00:00Z",
+      "open": "10000",
+      "high": "10000",
+      "low": "10000",
+      "close": "10000",
+      "volume": "10"
+    },
+    {
+      "id": 11,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "decision",
+      "candle_close_id": 10,
+      "action": "buy",
+      "notional_usdt": "100",
+      "reason": "Scheduled entry"
+    },
+    {
+      "id": 12,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "decision",
+      "candle_close_id": 10,
+      "action": "hold",
+      "reason": "Close is above the drawdown trigger"
+    },
+    {
+      "id": 13,
+      "time": "2026-01-02T00:00:00Z",
+      "kind": "candle_open",
+      "candle_index": 1,
+      "candle": "B",
+      "open": "10000"
+    },
+    {
+      "id": 14,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "fill",
+      "decision_id": 11,
+      "candle_open_id": 13,
+      "side": "buy",
+      "price": "10000",
+      "quantity_btc": "0.01000000",
+      "gross_usdt": "100.00000000",
+      "fee_id": 15,
+      "gross_posting_id": 16,
+      "btc_posting_id": 17
+    },
+    {
+      "id": 15,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "fee",
+      "fill_id": 14,
+      "posting_id": 18,
+      "amount": "1.00000000",
+      "currency": "USDT"
+    },
+    {
+      "id": 16,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-100.00000000",
+      "cause_id": 14,
+      "balance_after": "120.00000000"
+    },
+    {
+      "id": 17,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "BTC",
+      "amount": "0.01000000",
+      "cause_id": 14,
+      "balance_after": "0.01000000"
+    },
+    {
+      "id": 18,
+      "time": "2026-01-02T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-1.00000000",
+      "cause_id": 15,
+      "balance_after": "119.00000000"
+    },
+    {
+      "id": 19,
+      "time": "2026-01-03T00:00:00Z",
+      "kind": "candle_close",
+      "candle_index": 1,
+      "candle": "B",
+      "open_time": "2026-01-02T00:00:00Z",
+      "open": "10000",
+      "high": "10000",
+      "low": "9000",
+      "close": "9000",
+      "volume": "10"
+    },
+    {
+      "id": 20,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "decision",
+      "candle_close_id": 19,
+      "action": "hold",
+      "reason": "Between scheduled entries"
+    },
+    {
+      "id": 21,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "decision",
+      "candle_close_id": 19,
+      "action": "buy",
+      "notional_usdt": "100",
+      "reason": "Close reached the drawdown trigger"
+    },
+    {
+      "id": 22,
+      "time": "2026-01-03T00:00:00Z",
+      "kind": "candle_open",
+      "candle_index": 2,
+      "candle": "C",
+      "open": "9200"
+    },
+    {
+      "id": 23,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "fill",
+      "decision_id": 21,
+      "candle_open_id": 22,
+      "side": "buy",
+      "price": "9200",
+      "quantity_btc": "0.01086956",
+      "gross_usdt": "99.99995200",
+      "fee_id": 24,
+      "gross_posting_id": 25,
+      "btc_posting_id": 26
+    },
+    {
+      "id": 24,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "fee",
+      "fill_id": 23,
+      "posting_id": 27,
+      "amount": "0.99999952",
+      "currency": "USDT"
+    },
+    {
+      "id": 25,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-99.99995200",
+      "cause_id": 23,
+      "balance_after": "120.00004800"
+    },
+    {
+      "id": 26,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "BTC",
+      "amount": "0.01086956",
+      "cause_id": 23,
+      "balance_after": "0.01086956"
+    },
+    {
+      "id": 27,
+      "time": "2026-01-03T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "posting",
+      "asset": "USDT",
+      "amount": "-0.99999952",
+      "cause_id": 24,
+      "balance_after": "119.00004848"
+    },
+    {
+      "id": 28,
+      "time": "2026-01-04T00:00:00Z",
+      "kind": "candle_close",
+      "candle_index": 2,
+      "candle": "C",
+      "open_time": "2026-01-03T00:00:00Z",
+      "open": "9200",
+      "high": "12000",
+      "low": "9200",
+      "close": "12000",
+      "volume": "10"
+    },
+    {
+      "id": 29,
+      "time": "2026-01-04T00:00:00Z",
+      "portfolio": "scheduled",
+      "kind": "decision",
+      "candle_close_id": 28,
+      "action": "hold",
+      "reason": "Between scheduled entries"
+    },
+    {
+      "id": 30,
+      "time": "2026-01-04T00:00:00Z",
+      "portfolio": "drawdown",
+      "kind": "decision",
+      "candle_close_id": 28,
+      "action": "hold",
+      "reason": "Close is above the drawdown trigger"
+    }
+  ],
+  "portfolios": [
+    {
+      "strategy_id": "scheduled",
+      "summary": {
+        "cash_usdt": "119.00000000",
+        "btc": "0.01000000",
+        "btc_value_usdt": "120.00000000",
+        "equity_usdt": "239.00000000",
+        "total_deposited_usdt": "220.00000000",
+        "total_fees_usdt": "1.00000000"
+      }
+    },
+    {
+      "strategy_id": "drawdown",
+      "summary": {
+        "cash_usdt": "119.00004848",
+        "btc": "0.01086956",
+        "btc_value_usdt": "130.43472000",
+        "equity_usdt": "249.43476848",
+        "total_deposited_usdt": "220.00000000",
+        "total_fees_usdt": "0.99999952"
+      }
+    }
+  ]
+}

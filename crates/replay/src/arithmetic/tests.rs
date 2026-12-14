@@ -16,8 +16,8 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 
 use super::{
-    DecimalProduct, POSTING_PLACES, add_postings, exact_product, floor_btc_quantity,
-    floor_drawdown, format_eight_places, has_posting_precision, round_usdt,
+    DecimalProduct, POSTING_PLACES, add_postings, floor_btc_quantity, floor_drawdown,
+    format_eight_places, has_posting_precision, round_usdt,
 };
 
 const CASES: usize = 20_000;
@@ -86,25 +86,6 @@ fn usdt_rounding_is_half_up_at_eight_places() {
     // Rounding can carry through every place.
     assert_eq!(round_usdt(dec!(0.999999995), Decimal::ONE), Some(dec!(1)));
     assert_eq!(round_usdt(Decimal::MAX, Decimal::MAX), None);
-}
-
-#[test]
-fn exact_product_keeps_scale_and_drops_only_zero_digits() {
-    // The walkthrough trigger keeps the scale of its inputs.
-    let trigger = exact_product(dec!(10000), dec!(0.90)).unwrap();
-    assert_eq!((trigger, trigger.scale()), (dec!(9000), 2));
-    assert_eq!(
-        exact_product(dec!(1.00000001), dec!(0.90)),
-        Some(dec!(0.9000000090))
-    );
-    // MAX / 10 * 10 needs one zero dropped to fit.
-    assert_eq!(
-        exact_product(Decimal::MAX / dec!(10), dec!(10)),
-        Some(Decimal::MAX)
-    );
-    assert_eq!(exact_product(Decimal::MAX, dec!(2)), None);
-    // 10^-29 needs more places than Decimal has.
-    assert_eq!(exact_product(Decimal::new(1, 28), Decimal::new(1, 1)), None);
 }
 
 #[test]
@@ -184,27 +165,6 @@ fn round_usdt_matches_the_reference() {
             round_usdt(left, right),
             reference_round_usdt(left, right),
             "round_usdt({left}, {right})"
-        );
-    }
-}
-
-#[test]
-fn exact_product_matches_the_reference() {
-    let mut values = Values::new(3);
-    for _ in 0..CASES {
-        let (left, right) = (values.decimal(28), values.decimal(28));
-        let context = format!("exact_product({left}, {right})");
-        let actual = exact_product(left, right);
-        let expected = fit(
-            mantissa(left) * mantissa(right),
-            left.scale() + right.scale(),
-        );
-        assert_eq!(actual, expected, "{context}");
-        // The trigger is printed as is, so its scale is part of the result.
-        assert_eq!(
-            actual.map(|value| value.scale()),
-            expected.map(|value| value.scale()),
-            "{context}"
         );
     }
 }

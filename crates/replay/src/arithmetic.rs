@@ -106,22 +106,6 @@ pub(crate) fn round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
     from_units(units, product.scale)
 }
 
-/// Multiply two non-negative decimals, removing only zero digits to fit.
-pub(crate) fn exact_product(left: Decimal, right: Decimal) -> Option<Decimal> {
-    let mut product = DecimalProduct::new(left, right)?;
-    loop {
-        if let Some(value) = product
-            .coefficient()
-            .and_then(|units| Decimal::try_from_i128_with_scale(units, product.scale).ok())
-        {
-            return Some(value);
-        }
-        if product.scale == 0 || product.drop_last_digit()? != 0 {
-            return None;
-        }
-    }
-}
-
 // Splitting each 96-bit coefficient into 14-digit parts keeps every
 // partial product within i128. Store the combined product in base 10^28.
 struct DecimalProduct {

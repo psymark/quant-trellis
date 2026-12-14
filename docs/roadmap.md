@@ -4,13 +4,15 @@ Local research should run without exchange keys, a paid service, or an LLM.
 
 The [offline walkthrough](replay.md) works with bundled synthetic data. It compares a scheduled BTC purchase with a drawdown-based purchase and exposes the decisions and accounting in text and JSON.
 
-## Next suggested task
+## Next milestone
 
-Run both rules on the same public historical BTC/USDT spot candles with identical contributions and fee assumptions. Pin the dataset, engine version, and strategy versions so the comparison can be reproduced.
+Build a [programmable BTC/USDT spot backtester](specs/programmable-spot-backtester.md) through the existing CLI. Run a versioned local Python strategy on completed OHLCV candles, with pooled USDT deposits and long-only buys and sells at the next open. Migrate the built-in comparison to the same replay rules and support offline import of Binance Spot candle CSVs.
+
+The milestone is complete when a fresh checkout can replay a user-authored strategy that uses one deposit to buy at two different opens and later sell part of its BTC. The run must reconcile to the worked example, and repeating it with the same pinned inputs, versions, and settings must produce the same trace and balances.
 
 ## Product milestones
 
-1. **Trust one backtest.** Compare scheduled BTC purchases with a drawdown-based rule on pinned historical data using the same contributions and fee assumptions.
+1. **Run a programmable spot backtest.** Complete the CLI milestone above. Use the imported candles to compare the built-ins with the same pinned deposits and fee assumptions.
 2. **Complete a research workflow.** Let a person in the web UI and an agent through MCP run, inspect, replay, and save findings for the same experiment.
 3. **Broaden research.** Add validated strategy configuration, bounded parameter sweeps, and held-out evaluation. Retain the attempted variants and their results.
 4. **Operate a paper portfolio.** Run a fixed strategy version on live prices with simulated fills and verify restart recovery and reconciliation.
