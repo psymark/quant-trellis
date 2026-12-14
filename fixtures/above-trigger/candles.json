@@ -1,10 +1,40 @@
 {
-  "label": "Synthetic BTC/USDT candles: all closes above the trigger",
-  "source": "synthetic",
+  "schema": "quant-trellis.candles.v1",
   "instrument": "BTC/USDT",
+  "interval": "1d",
+  "source": {
+    "kind": "synthetic"
+  },
   "candles": [
-    {"label": "A", "open_time": "2026-01-01T00:00:00Z", "close_time": "2026-01-02T00:00:00Z", "open": "10000", "close": "10000"},
-    {"label": "B", "open_time": "2026-01-02T00:00:00Z", "close_time": "2026-01-03T00:00:00Z", "open": "10000", "close": "9500"},
-    {"label": "C", "open_time": "2026-01-03T00:00:00Z", "close_time": "2026-01-04T00:00:00Z", "open": "9600", "close": "12000"}
+    {
+      "label": "A",
+      "open_time": "2026-01-01T00:00:00Z",
+      "close_time": "2026-01-02T00:00:00Z",
+      "open": "10000",
+      "close": "10000",
+      "high": "10000",
+      "low": "10000",
+      "volume": "10"
+    },
+    {
+      "label": "B",
+      "open_time": "2026-01-02T00:00:00Z",
+      "close_time": "2026-01-03T00:00:00Z",
+      "open": "10000",
+      "close": "9500",
+      "high": "10000",
+      "low": "9500",
+      "volume": "10"
+    },
+    {
+      "label": "C",
+      "open_time": "2026-01-03T00:00:00Z",
+      "close_time": "2026-01-04T00:00:00Z",
+      "open": "9600",
+      "close": "12000",
+      "high": "12000",
+      "low": "9600",
+      "volume": "10"
+    }
   ]
 }

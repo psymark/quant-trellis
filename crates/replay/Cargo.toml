@@ -8,7 +8,8 @@ publish.workspace = true
 [dependencies]
 jiff.workspace = true
 rust_decimal.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
+sha2.workspace = true
 
 [dev-dependencies]
 num-bigint.workspace = true

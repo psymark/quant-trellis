@@ -1,52 +1,79 @@
-//! Each portfolio derives its balances by applying its own ledger postings.
+//! A portfolio's balances and totals, updated from its ledger postings.
 
 use rust_decimal::Decimal;
 
 use crate::{
-    ReplayError,
+    Balances, ReplayError, Side,
     arithmetic::add_postings,
-    result::{Asset, Posting, PostingCause},
+    execution::Trade,
+    result::{Asset, EventId, Posting},
 };
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Ledger {
-    pub cash: Decimal,
-    pub btc: Decimal,
-    pub total_contributed: Decimal,
-    pub total_fees: Decimal,
+    pub balances: Balances,
+    pub total_deposited_usdt: Decimal,
+    pub total_fees_usdt: Decimal,
 }
 
 impl Ledger {
-    pub fn post(
+    pub fn deposit(
+        &mut self,
+        amount: Decimal,
+        deposit_id: EventId,
+    ) -> Result<Posting, ReplayError> {
+        let total = add_postings(self.total_deposited_usdt, amount)
+            .ok_or(ReplayError::Arithmetic("summing deposits"))?;
+        let posting = self.post(Asset::Usdt, amount, deposit_id)?;
+        self.total_deposited_usdt = total;
+        Ok(posting)
+    }
+
+    pub fn fill(
+        &mut self,
+        trade: &Trade,
+        fill_id: EventId,
+        fee_id: EventId,
+    ) -> Result<[Posting; 3], ReplayError> {
+        let mut next = *self;
+        let (cash, btc) = match trade.side {
+            Side::Buy => (-trade.gross_usdt, trade.quantity_btc),
+            Side::Sell => (trade.gross_usdt, -trade.quantity_btc),
+        };
+        let postings = [
+            next.post(Asset::Usdt, cash, fill_id)?,
+            next.post(Asset::Btc, btc, fill_id)?,
+            next.post(Asset::Usdt, -trade.fee_usdt, fee_id)?,
+        ];
+        next.total_fees_usdt = add_postings(next.total_fees_usdt, trade.fee_usdt)
+            .ok_or(ReplayError::Arithmetic("summing fees"))?;
+        *self = next;
+        Ok(postings)
+    }
+
+    fn post(
         &mut self,
         asset: Asset,
         amount: Decimal,
-        cause: PostingCause,
+        cause_id: EventId,
     ) -> Result<Posting, ReplayError> {
         let balance = match asset {
-            Asset::Usdt => &mut self.cash,
-            Asset::Btc => &mut self.btc,
+            Asset::Usdt => &mut self.balances.cash_usdt,
+            Asset::Btc => &mut self.balances.btc,
         };
-        *balance = add_postings(*balance, amount)
+        let balance_after = add_postings(*balance, amount)
             .ok_or(ReplayError::Arithmetic("summing ledger postings"))?;
-
-        // Totals use the same amounts as the postings returned in the trace.
-        match cause {
-            PostingCause::Contribution(_) => {
-                self.total_contributed = add_postings(self.total_contributed, amount)
-                    .ok_or(ReplayError::Arithmetic("summing contributions"))?;
-            }
-            PostingCause::Fee(_) => {
-                self.total_fees = add_postings(self.total_fees, -amount)
-                    .ok_or(ReplayError::Arithmetic("summing fees"))?;
-            }
-            PostingCause::Fill(_) => {}
+        if balance_after < Decimal::ZERO {
+            return Err(ReplayError::Internal(
+                "posting would make a balance negative",
+            ));
         }
+        *balance = balance_after;
         Ok(Posting {
             asset,
             amount,
-            balance_after: *balance,
-            cause,
+            cause_id,
+            balance_after,
         })
     }
 }

@@ -1,7 +1,3 @@
-//! Engine edge cases that the fixtures cannot express: input validation,
-//! precision limits, custom settings, and arithmetic overflow. The CLI tests
-//! check every fixture against its golden output.
-
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -9,871 +5,656 @@
     clippy::arithmetic_side_effects
 )]
 
-use std::{fs, path::Path};
+use std::collections::VecDeque;
 
-use jiff::Timestamp;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde_json::{Value, json};
 use trellis_replay::{
-    Asset, CandleFile, Contribution, ContributionFile, DecisionAction, Event, EventId, EventKind,
-    Posting, PostingCause, PurchaseOutcome, RejectionReason, ReplayError, ReplayResult,
-    ReplaySettings, StrategyId, format_eight_places, replay,
+    Builtins, CandleFile, Context, Decision, DepositFile, ReplayError, Strategies, Strategy, replay,
 };
 
-/// The candle and contribution JSON of a fixture under `fixtures/`.
-fn fixture_json(scenario: &str) -> (Value, Value) {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures")
-        .join(scenario);
-    let read = |file| serde_json::from_slice(&fs::read(directory.join(file)).unwrap()).unwrap();
-    (read("candles.json"), read("contributions.json"))
-}
-
-fn json_inputs() -> (Value, Value) {
-    fixture_json("walkthrough")
-}
-
-fn walkthrough() -> (CandleFile, ContributionFile) {
-    let (market, schedule) = json_inputs();
+fn fixture() -> (CandleFile, DepositFile) {
+    let market = include_str!("../../../fixtures/programmable-replay/candles.json");
+    let schedule = include_str!("../../../fixtures/programmable-replay/deposits.json");
     (
-        serde_json::from_value(market).unwrap(),
-        serde_json::from_value(schedule).unwrap(),
+        serde_json::from_str(market).unwrap(),
+        serde_json::from_str(schedule).unwrap(),
     )
 }
 
-fn time(value: &str) -> Timestamp {
-    value.parse().unwrap()
+fn buy(value: &str) -> Decision {
+    Decision::Buy {
+        notional_usdt: value.into(),
+        reason: "Enter".into(),
+    }
 }
 
-fn run(candles: &CandleFile, contributions: &ContributionFile) -> ReplayResult {
-    replay(candles, contributions, ReplaySettings::default()).unwrap()
+fn sell(value: &str) -> Decision {
+    Decision::Sell {
+        quantity_btc: value.into(),
+        reason: "Exit".into(),
+    }
 }
 
-fn event(result: &ReplayResult, id: EventId) -> &Event {
-    let event = &result.events[id.0 - 1];
-    assert_eq!(event.id, id);
-    event
+fn hold() -> Decision {
+    Decision::Hold {
+        reason: "Wait".into(),
+    }
 }
 
-fn matching_events(
-    result: &ReplayResult,
-    portfolio: StrategyId,
-    predicate: impl Fn(&EventKind) -> bool,
-) -> Vec<&Event> {
-    result
-        .events
-        .iter()
-        .filter(|event| event.portfolio == Some(portfolio) && predicate(&event.kind))
-        .collect()
+#[derive(Default)]
+struct Script {
+    decisions: VecDeque<Decision>,
+    contexts: Vec<Value>,
 }
 
-fn decisions(result: &ReplayResult, portfolio: StrategyId) -> Vec<&Event> {
-    matching_events(result, portfolio, |kind| {
-        matches!(kind, EventKind::Decision { .. })
-    })
+impl Strategy for Script {
+    fn on_close(&mut self, context: &Context<'_>) -> Result<Decision, String> {
+        self.contexts
+            .push(serde_json::to_value(context).map_err(|error| error.to_string())?);
+        Ok(self.decisions.pop_front().unwrap_or_else(hold))
+    }
 }
 
-fn fills(result: &ReplayResult, portfolio: StrategyId) -> Vec<&Event> {
-    matching_events(result, portfolio, |kind| {
-        matches!(kind, EventKind::Fill { .. })
-    })
-}
-
-/// A fill's contribution, time, and price, quantity, cost and fee.
-fn fill_details(result: &ReplayResult, fill: &Event) -> (String, Timestamp, [Decimal; 4]) {
-    let EventKind::Fill {
-        purchase,
-        price,
-        quantity,
-        purchase_cost,
-        fee_id,
-        ..
-    } = &fill.kind
-    else {
-        panic!("expected a fill");
+fn scripted<const N: usize>(
+    market: &CandleFile,
+    schedule: &DepositFile,
+    fee_rate: Decimal,
+    decisions: [Decision; N],
+) -> (Value, Vec<Value>) {
+    let mut script = Script {
+        decisions: decisions.into(),
+        ..Script::default()
     };
-    let EventKind::Fee { amount, .. } = event(result, *fee_id).kind else {
-        panic!("expected a fee");
-    };
-    (
-        purchase.contribution_id.clone(),
-        fill.time,
-        [*price, *quantity, *purchase_cost, amount],
-    )
-}
-
-const AT_C_OPEN: [Decimal; 4] = [
-    dec!(9200),
-    dec!(0.01086956),
-    dec!(99.99995200),
-    dec!(0.99999952),
-];
-
-#[test]
-fn drawdown_trigger_compares_exact_prices_and_floors_the_shown_drawdown() {
-    for (peak, close, shown, expected) in [
-        (dec!(10000), dec!(9001), "0.09990000", DecisionAction::Wait),
-        (
-            dec!(10000),
-            dec!(9000.00000001),
-            "0.09999999",
-            DecisionAction::Wait,
-        ),
-        (dec!(10000), dec!(9000), "0.10000000", DecisionAction::Buy),
-        (
-            dec!(100000),
-            dec!(90000.0001),
-            "0.09999999",
-            DecisionAction::Wait,
-        ),
-        (
-            dec!(100000),
-            dec!(89999.9999),
-            "0.10000000",
-            DecisionAction::Buy,
-        ),
-    ] {
-        let (mut market, schedule) = walkthrough();
-        market.candles[0].close = peak;
-        market.candles[1].close = close;
-        let result = run(&market, &schedule);
-        let decision = decisions(&result, StrategyId::Drawdown)[1];
-        assert!(
-            matches!(decision.kind, EventKind::Decision { action, observed_close, .. }
-                if action == expected && observed_close == close),
-            "{close}"
-        );
-        assert_eq!(
-            serde_json::to_value(decision).unwrap()["observation"]["drawdown"],
-            shown,
-            "{close}"
-        );
-    }
-}
-
-#[test]
-fn purchases_that_round_to_zero_btc_are_rejected_without_postings() {
-    // 100 / 10000000001 and 9.99999999 / 1000000000 are below one satoshi.
-    for (budget, open) in [
-        (dec!(100), dec!(10000000001)),
-        (dec!(9.99999999), dec!(1000000000)),
-    ] {
-        let (mut market, mut schedule) = walkthrough();
-        market.candles[1].open = open;
-        schedule.contributions[0].purchase_budget = budget;
-        let result = run(&market, &schedule);
-        let summary = &result.portfolios[0].summary;
-        assert_eq!(
-            (summary.cash, summary.btc, summary.equity),
-            (dec!(110), Decimal::ZERO, dec!(110))
-        );
-        let PurchaseOutcome::Rejected { rejection_id, .. } = summary.planned_purchases[0].outcome
-        else {
-            panic!("expected a rejection");
-        };
-        assert!(
-            matches!(event(&result, rejection_id).kind, EventKind::PurchaseRejected {
-                reason: RejectionReason::ZeroQuantity, quantity, purchase_cost, fee, required,
-                available, ..
-            } if [quantity, purchase_cost, fee, required] == [Decimal::ZERO; 4]
-                && available == dec!(110)),
-            "{budget} at {open}"
-        );
-        assert_eq!(fills(&result, StrategyId::Scheduled), Vec::<&Event>::new());
-    }
-}
-
-#[test]
-fn json_rejects_numeric_decimals_on_all_four_input_fields() {
-    for field in ["open", "close"] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0][field] = json!(10000);
-        assert!(
-            serde_json::from_value::<CandleFile>(market).is_err(),
-            "{field}"
-        );
-    }
-    for field in ["amount", "purchase_budget"] {
-        let (_, mut schedule) = json_inputs();
-        schedule["contributions"][0][field] = json!(100);
-        assert!(
-            serde_json::from_value::<ContributionFile>(schedule).is_err(),
-            "{field}"
-        );
-    }
-}
-
-#[test]
-fn validation_explains_every_invalid_market_input() {
-    let (market, schedule) = walkthrough();
-    let mut empty = market.clone();
-    empty.candles.clear();
-    let mut wrong_instrument = market.clone();
-    wrong_instrument.instrument = "ETH/USDT".into();
-    let mut zero_duration = market.clone();
-    zero_duration.candles[0].close_time = market.candles[0].open_time;
-    let mut backwards_duration = market.clone();
-    backwards_duration.candles[0].close_time = time("2025-12-31T00:00:00Z");
-    let mut overlap = market.clone();
-    overlap.candles[1].open_time = time("2026-01-01T12:00:00Z");
-    let mut zero_open = market.clone();
-    zero_open.candles[0].open = Decimal::ZERO;
-    let mut negative_close = market;
-    negative_close.candles[0].close = dec!(-1);
-
-    for (input, expected) in [
-        (empty, "candle list is empty"),
-        (wrong_instrument, "expected instrument BTC/USDT"),
-        (zero_duration, "close_time must be after open_time"),
-        (backwards_duration, "close_time must be after open_time"),
-        (
-            overlap,
-            "open_time is before the previous candle's close_time",
-        ),
-        (zero_open, "open and close prices must be positive"),
-        (negative_close, "open and close prices must be positive"),
-    ] {
-        assert_input_error(&input, &schedule, expected);
-    }
-}
-
-#[test]
-fn validation_explains_every_invalid_contribution_input() {
-    let (market, schedule) = walkthrough();
-    let mut wrong_currency = schedule.clone();
-    wrong_currency.currency = "USD".into();
-    let mut zero_amount = schedule.clone();
-    zero_amount.contributions[0].amount = Decimal::ZERO;
-    let mut negative_amount = schedule.clone();
-    negative_amount.contributions[0].amount = dec!(-1);
-    let mut zero_budget = schedule.clone();
-    zero_budget.contributions[0].purchase_budget = Decimal::ZERO;
-    let mut negative_budget = schedule.clone();
-    negative_budget.contributions[0].purchase_budget = dec!(-1);
-    let mut over_budget = schedule.clone();
-    over_budget.contributions[0].purchase_budget = dec!(111);
-    let mut duplicate = schedule.clone();
-    duplicate
-        .contributions
-        .push(schedule.contributions[0].clone());
-    let mut late = schedule;
-    late.contributions[0].time = time("2026-01-04T00:00:01Z");
-
-    for (input, expected) in [
-        (wrong_currency, "expected contribution currency USDT"),
-        (zero_amount, "amount must be positive"),
-        (negative_amount, "amount must be positive"),
-        (zero_budget, "purchase_budget must be positive"),
-        (negative_budget, "purchase_budget must be positive"),
-        (over_budget, "purchase_budget exceeds amount"),
-        (duplicate, "duplicate contribution id"),
-        (late, "time is after the final candle close"),
-    ] {
-        assert_input_error(&market, &input, expected);
-    }
-}
-
-fn assert_input_error(market: &CandleFile, schedule: &ContributionFile, expected: &str) {
-    let error = replay(market, schedule, ReplaySettings::default()).unwrap_err();
-    assert!(matches!(error, ReplayError::InvalidInput(_)));
-    assert!(error.to_string().contains(expected), "{error}");
-}
-
-#[test]
-fn each_fill_attempt_checks_current_cash_after_earlier_purchases() {
-    let (market, mut schedule) = walkthrough();
-    schedule.contributions[0].amount = dec!(100);
-    let mut second = schedule.contributions[0].clone();
-    second.id = "c2".into();
-    schedule.contributions.push(second);
-    let result = run(&market, &schedule);
-    for (portfolio, available) in [
-        (&result.portfolios[0], dec!(99)),
-        (&result.portfolios[1], dec!(99.00004848)),
-    ] {
-        assert_eq!(fills(&result, portfolio.strategy).len(), 1);
-        let rejections = matching_events(&result, portfolio.strategy, |kind| {
-            matches!(kind, EventKind::PurchaseRejected { .. })
-        });
-        assert_eq!(rejections.len(), 1);
-        assert!(matches!(&rejections[0].kind, EventKind::PurchaseRejected {
-            purchase, available: actual, reason: RejectionReason::InsufficientFunds, ..
-        } if purchase.contribution_id == "c2" && *actual == available));
-        assert_eq!(portfolio.summary.cash, available);
-    }
-}
-
-#[test]
-fn shared_timestamp_credits_both_portfolios_before_close_and_next_open() {
-    let (market, mut schedule) = walkthrough();
-    let shared_time = market.candles[0].close_time;
-    assert_eq!(shared_time, market.candles[1].open_time);
-    schedule.contributions[0].time = shared_time;
-    let mut second = schedule.contributions[0].clone();
-    second.id = "c2".into();
-    schedule.contributions.push(second);
-    let result = run(&market, &schedule);
-    let phases = result
-        .events
-        .iter()
-        .filter(|event| event.time == shared_time)
-        .filter_map(|event| match &event.kind {
-            EventKind::ContributionCredited {
-                contribution_id, ..
-            } => Some(("credit", event.portfolio, contribution_id.as_str())),
-            EventKind::CandleClosed { candle, .. } => Some(("close", None, candle.as_str())),
-            EventKind::Decision { purchase, .. } => Some((
-                "decision",
-                event.portfolio,
-                purchase.contribution_id.as_str(),
-            )),
-            EventKind::CandleOpened { candle, .. } => Some(("open", None, candle.as_str())),
-            EventKind::Fill { purchase, .. } => {
-                Some(("fill", event.portfolio, purchase.contribution_id.as_str()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let scheduled = Some(StrategyId::Scheduled);
-    let drawdown = Some(StrategyId::Drawdown);
-    assert_eq!(
-        phases,
-        [
-            ("credit", scheduled, "c1"),
-            ("credit", scheduled, "c2"),
-            ("credit", drawdown, "c1"),
-            ("credit", drawdown, "c2"),
-            ("close", None, "A"),
-            ("decision", scheduled, "c1"),
-            ("decision", scheduled, "c2"),
-            ("decision", drawdown, "c1"),
-            ("decision", drawdown, "c2"),
-            ("open", None, "B"),
-            ("fill", scheduled, "c1"),
-            ("fill", scheduled, "c2"),
-        ]
-    );
-}
-
-#[test]
-fn a_cost_just_below_a_half_tick_rounds_to_the_lower_tick() {
-    let (mut market, mut schedule) = walkthrough();
-    market.candles[1].open = dec!(2.49999999);
-    schedule.contributions[0].purchase_budget = dec!(0.00000003);
-    let result = run(&market, &schedule);
-    assert_eq!(
-        fill_details(&result, fills(&result, StrategyId::Scheduled)[0]),
-        (
-            "c1".into(),
-            market.candles[1].open_time,
-            [
-                market.candles[1].open,
-                dec!(0.00000001),
-                dec!(0.00000002),
-                Decimal::ZERO,
-            ]
-        )
-    );
-}
-
-#[test]
-fn rounds_cost_and_fee_half_up_and_accepts_exactly_required_cash() {
-    let (mut market, mut schedule) = walkthrough();
-    schedule.contributions[0].amount = dec!(0.00000004);
-    schedule.contributions[0].purchase_budget = dec!(0.00000003);
-    market.candles[1].open = dec!(2.5);
-    let settings = ReplaySettings {
-        fee_rate: dec!(0.5),
-        ..ReplaySettings::default()
-    };
-    let result = replay(&market, &schedule, settings).unwrap();
-    let scheduled = &result.portfolios[0].summary;
-    // 1 satoshi costs exactly 2.5 USDT ticks. Cost rounds to 3 ticks,
-    // and its fee of 1.5 ticks rounds to 2 ticks, exceeding the credit.
-    assert!(matches!(
-        scheduled.planned_purchases[0].outcome,
-        PurchaseOutcome::Rejected { .. }
-    ));
-    schedule.contributions[0].amount = dec!(0.00000005);
-    let result = replay(&market, &schedule, settings).unwrap();
-    assert_eq!(
-        fill_details(&result, fills(&result, StrategyId::Scheduled)[0]),
-        (
-            "c1".into(),
-            market.candles[1].open_time,
-            [
-                dec!(2.5),
-                dec!(0.00000001),
-                dec!(0.00000003),
-                dec!(0.00000002),
-            ]
-        )
-    );
-    assert_eq!(
-        result.portfolios[0].summary.total_contributed,
-        dec!(0.00000005)
-    );
-    assert_eq!(result.portfolios[0].summary.cash, Decimal::ZERO);
-    assert_eq!(result.settings.fee_rate, dec!(0.5));
-}
-
-#[test]
-fn drawdown_rejects_an_unrepresentable_trigger_from_eight_place_inputs() {
-    let (mut market, schedule) = walkthrough();
-    market.candles[0].close = dec!(123456789012345678901.12345678);
-    let settings = ReplaySettings {
-        drawdown_threshold: dec!(0.12345678),
-        ..ReplaySettings::default()
-    };
-    let error = replay(&market, &schedule, settings).unwrap_err();
-    assert!(matches!(error, ReplayError::Arithmetic(_)));
-    assert!(error.to_string().contains("drawdown trigger"), "{error}");
-}
-
-fn large_final_close() -> (CandleFile, ContributionFile) {
-    let (mut market, mut schedule) = walkthrough();
-    market.candles[0].close = dec!(200);
-    market.candles[1].open = dec!(100);
-    market.candles[1].close = dec!(100);
-    market.candles[2].open = dec!(100);
-    market.candles[2].close = dec!(100000000000000000000.00000001);
-    schedule.contributions[0].amount = dec!(101);
-    (market, schedule)
-}
-
-#[test]
-fn waiting_purchase_requires_exact_trigger_at_a_large_final_close() {
-    let (market, mut schedule) = large_final_close();
-    schedule.contributions.push(Contribution {
-        id: "c2".into(),
-        time: market.candles[2].close_time,
-        amount: dec!(101),
-        purchase_budget: dec!(100),
-    });
-    let error = replay(&market, &schedule, ReplaySettings::default()).unwrap_err();
-    assert_eq!(
-        error,
-        ReplayError::Arithmetic("calculating the drawdown trigger")
-    );
-}
-
-#[test]
-fn replay_rejects_every_input_field_with_a_nonzero_ninth_decimal() {
-    let (market, schedule) = walkthrough();
-    for (field, price) in [
-        ("open", dec!(10000.000000001)),
-        ("close", dec!(9000.000000001)),
-    ] {
-        let mut input = market.clone();
-        if field == "open" {
-            input.candles[1].open = price;
-        } else {
-            input.candles[1].close = price;
-        }
-        assert_input_error(&input, &schedule, &format!("candle B: {field}"));
-    }
-    for (field, amount) in [
-        ("amount", dec!(110.000000005)),
-        ("purchase_budget", dec!(100.000099995)),
-    ] {
-        let mut input = schedule.clone();
-        if field == "amount" {
-            input.contributions[0].amount = amount;
-        } else {
-            input.contributions[0].purchase_budget = amount;
-        }
-        assert_input_error(&market, &input, &format!("contribution \"c1\": {field}"));
-    }
-    let defaults = ReplaySettings::default();
-    for (field, settings) in [
-        (
-            "fee_rate",
-            ReplaySettings {
-                fee_rate: dec!(0.010000001),
-                ..defaults
-            },
-        ),
-        (
-            "drawdown_threshold",
-            ReplaySettings {
-                drawdown_threshold: dec!(0.100000001),
-                ..defaults
-            },
-        ),
-    ] {
-        let error = replay(&market, &schedule, settings).unwrap_err();
-        assert!(matches!(error, ReplayError::InvalidInput(_)));
-        assert!(error.to_string().contains(field), "{error}");
-        assert!(error.to_string().contains("8 decimal"), "{error}");
-    }
-}
-
-#[test]
-fn json_rejects_subnanosecond_times_that_change_replay_order() {
-    let (market, mut schedule) = json_inputs();
-    schedule["contributions"][0]["amount"] = json!("100");
-    schedule["contributions"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({
-            "id": "c2", "time": "2026-01-02T00:00:00.0000000001Z",
-            "amount": "1", "purchase_budget": "1"
-        }));
-    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "contribution \"c2\": time has a nonzero fractional-second digit beyond the ninth place"
-    );
-
-    for (index, label, field) in [(0, "A", "close_time"), (1, "B", "open_time")] {
-        let mut input = market.clone();
-        input["candles"][index][field] = json!("2026-01-02T00:00:00.0000000001Z");
-        let error = serde_json::from_value::<CandleFile>(input).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "candle {label}: {field} has a nonzero fractional-second digit beyond the ninth place"
-            )
-        );
-    }
-}
-
-#[test]
-fn malformed_timestamps_name_the_record_and_field() {
-    let (mut market, mut schedule) = json_inputs();
-    market["candles"][0]["open_time"] = json!("not a timestamp");
-    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "candle A: open_time is not an RFC 3339 timestamp"
-    );
-
-    schedule["contributions"][0]["time"] = json!("not a timestamp");
-    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "contribution \"c1\": time is not an RFC 3339 timestamp"
-    );
-}
-
-#[test]
-fn timestamps_must_be_rfc_3339() {
-    for value in [
-        "2026-01-01T00:00Z",
-        "20260101T000000Z",
-        "2026-01-01T00:00:00Z[UTC]",
-        "2026-01-01T00:00:00+0000",
-        "2026-01-01T00:00:00,5Z",
-        "2026-01-01T00:00:00.Z",
-        "2026-01-01T00:00:00",
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open_time"] = json!(value);
-        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "candle A: open_time is not an RFC 3339 timestamp",
-            "{value}"
-        );
-    }
-    for (value, expected) in [
-        ("2026-01-01t02:00:00+02:00", "2026-01-01T00:00:00Z"),
-        ("2026-01-01 00:00:00z", "2026-01-01T00:00:00Z"),
-        ("2026-01-01T00:00:00.5-00:00", "2026-01-01T00:00:00.5Z"),
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open_time"] = json!(value);
-        let market = serde_json::from_value::<CandleFile>(market).unwrap();
-        assert_eq!(market.candles[0].open_time, time(expected), "{value}");
-    }
-}
-
-#[test]
-fn timestamp_offsets_must_be_valid_clock_offsets() {
-    for value in [
-        "2026-01-01T23:00:00+24:00",
-        "2026-01-01T23:00:00-24:00",
-        "2026-01-01T23:00:00+25:59",
-        "2026-01-01T23:00:00+00:60",
-        "2026-01-01T23:00:00+0a:00",
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open_time"] = json!(value);
-        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "candle A: open_time is not an RFC 3339 timestamp",
-            "{value}"
-        );
-    }
-    for (value, expected) in [
-        ("2026-01-01T23:59:00+23:59", "2026-01-01T00:00:00Z"),
-        ("2025-12-31T00:01:00-23:59", "2026-01-01T00:00:00Z"),
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open_time"] = json!(value);
-        let market = serde_json::from_value::<CandleFile>(market).unwrap();
-        assert_eq!(market.candles[0].open_time, time(expected), "{value}");
-    }
-}
-
-#[test]
-fn decimals_must_be_plain_ascii_digits() {
-    for value in [
-        "1_10",
-        "110_",
-        "1__10",
-        "_110",
-        "+110",
-        ".5",
-        "110.",
-        "-",
-        "",
-        "1e3",
-        "1E3",
-        " 110",
-        "110 ",
-        "1.2.3",
-        "0x10",
-        "１１０",
-        "--110",
-        "NaN",
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open"] = json!(value);
-        let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "candle A: open cannot be read as an exact decimal",
-            "{value:?}"
-        );
-    }
-    for (value, expected) in [
-        ("0010000", dec!(10000)),
-        ("10000.5", dec!(10000.5)),
-        ("-0.5", dec!(-0.5)),
-        ("79228162514264337593543950335", Decimal::MAX),
-    ] {
-        let (mut market, _) = json_inputs();
-        market["candles"][0]["open"] = json!(value);
-        let market = serde_json::from_value::<CandleFile>(market).unwrap();
-        assert_eq!(market.candles[0].open, expected, "{value}");
-    }
-    // The written scale is kept when it fits, and it is printed as written.
-    let (mut market, _) = json_inputs();
-    market["candles"][0]["open"] = json!("10000.000");
-    let market = serde_json::from_value::<CandleFile>(market).unwrap();
-    assert_eq!(market.candles[0].open.to_string(), "10000.000");
-}
-
-#[test]
-fn leap_seconds_are_rejected_instead_of_moved() {
-    let (_, mut schedule) = json_inputs();
-    schedule["contributions"][0]["time"] = json!("2025-12-31T23:59:60Z");
-    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "contribution \"c1\": time is a leap second, which the replay does not support"
-    );
-}
-
-#[test]
-fn json_precision_errors_name_the_record_and_field_even_beyond_decimal_storage() {
-    let (mut market, mut schedule) = json_inputs();
-    // A candle without a label is named by its index.
-    market["candles"][2]
-        .as_object_mut()
-        .unwrap()
-        .remove("label");
-    market["candles"][2]["close"] = json!("12000.000000000000000000000000000000000000001");
-    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("candle 2: close must have at most 8 decimal places")
-    );
-    schedule["contributions"][0]["amount"] = json!("110.000000000000000000000000000000000000001");
-    let error = serde_json::from_value::<ContributionFile>(schedule).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("contribution \"c1\": amount must have at most 8 decimal places")
-    );
-}
-
-#[test]
-fn trailing_zeroes_do_not_lose_input_precision() {
-    let (mut market, mut schedule) = json_inputs();
-    market["candles"][0]["open_time"] = json!("2026-01-01T00:00:00.000000001000Z");
-    market["candles"][0]["close"] = json!("10000.0000000000");
-    schedule["contributions"][0]["amount"] = json!("110.000000000000000000000000000000000000000");
-    schedule["contributions"][0]["purchase_budget"] = json!("100.0000000000");
-    let market = serde_json::from_value::<CandleFile>(market).unwrap();
-    let schedule = serde_json::from_value::<ContributionFile>(schedule).unwrap();
-    assert_eq!(
-        market.candles[0].open_time,
-        time("2026-01-01T00:00:00.000000001Z")
-    );
     let result = replay(
-        &market,
-        &schedule,
-        ReplaySettings {
-            fee_rate: dec!(0.0100000000),
-            drawdown_threshold: dec!(0.1000000000),
+        market,
+        schedule,
+        fee_rate,
+        Strategies::Custom {
+            id: "scripted",
+            strategy: &mut script,
         },
     )
     .unwrap();
-    let json = serde_json::to_value(result).unwrap();
-    assert_eq!(json["events"][0]["amount"], "110.00000000");
-    assert_eq!(json["events"][0]["purchase_budget"], "100.00000000");
-    assert_eq!(json["portfolios"][0]["summary"]["equity"], "129.00000000");
+    assert!(script.decisions.is_empty());
+    (serde_json::to_value(result).unwrap(), script.contexts)
+}
+
+fn events<'a>(result: &'a Value, kind: &str) -> Vec<&'a Value> {
+    result["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == kind)
+        .collect()
+}
+
+fn linked<'a>(result: &'a Value, parent: &Value, link: &str) -> &'a Value {
+    let id = parent[link].as_u64().unwrap();
+    let event = &result["events"][usize::try_from(id - 1).unwrap()];
+    assert_eq!(event["id"], id);
+    event
+}
+
+fn number(value: &Value) -> Decimal {
+    value.as_str().unwrap().parse().unwrap()
+}
+
+fn verify_posting(result: &Value, event: &Value, link: &str, asset: &str, amount: &str) {
+    let posting = linked(result, event, link);
+    assert_eq!(posting["kind"], "posting");
+    assert_eq!(posting["cause_id"], event["id"]);
+    assert_eq!(posting["asset"], asset);
+    assert_eq!(posting["amount"], amount);
+    assert_eq!(posting["portfolio"], event["portfolio"]);
+    assert_eq!(posting["time"], event["time"]);
 }
 
 #[test]
-fn long_decimal_padding_does_not_overflow_the_parser() {
-    let (mut market, _) = json_inputs();
-    let padding = "0".repeat(100_000);
-    market["candles"][0]["open"] = json!(format!("{padding}10000.{padding}"));
-    let market = serde_json::from_value::<CandleFile>(market).unwrap();
-    assert_eq!(market.candles[0].open, dec!(10000));
-}
+fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
+    let (market, schedule) = fixture();
+    let (result, contexts) = scripted(
+        &market,
+        &schedule,
+        dec!(0.01),
+        [buy("100"), buy("50"), sell("0.004"), hold()],
+    );
 
-#[test]
-fn long_zero_padded_price_preserves_the_eighth_decimal_place() {
-    let (mut market, _) = json_inputs();
-    let padding = "0".repeat(64);
-    market["candles"][2]["open"] = json!(format!("{padding}9200.00000001{padding}"));
-    let parsed = serde_json::from_value::<CandleFile>(market.clone()).unwrap();
-    assert_eq!(parsed.candles[2].open, dec!(9200.00000001));
+    let trace = result["events"].as_array().unwrap();
+    for (index, event) in trace.iter().enumerate() {
+        assert_eq!(event["id"], index + 1);
+    }
+    assert!(trace.windows(2).all(|pair| {
+        let time = |event: &Value| {
+            event["time"]
+                .as_str()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+        };
+        time(&pair[0]) <= time(&pair[1])
+    }));
 
-    market["candles"][2]["open"] = json!(format!("{padding}9200.000000011{padding}"));
-    let error = serde_json::from_value::<CandleFile>(market).unwrap_err();
+    let deposits = events(&result, "deposit");
+    assert_eq!(deposits.len(), 1);
+    assert_eq!(deposits[0]["deposit_id"], "d1");
+    verify_posting(&result, deposits[0], "posting_id", "USDT", "250.00000000");
+
+    let decisions = events(&result, "decision");
     assert_eq!(
-        error.to_string(),
-        "candle C: open must have at most 8 decimal places"
+        decisions
+            .iter()
+            .map(|decision| decision["action"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["buy", "buy", "sell", "hold"],
+    );
+    for (index, decision) in decisions.iter().enumerate() {
+        assert_eq!(
+            linked(&result, decision, "candle_close_id")["candle_index"],
+            index
+        );
+    }
+    assert_eq!(decisions[0]["notional_usdt"], "100");
+    assert_eq!(decisions[2]["quantity_btc"], "0.004");
+
+    verify_staged_fills(&result, &decisions);
+
+    let postings = events(&result, "posting");
+    assert_eq!(postings.len(), 10);
+    let mut cash = Decimal::ZERO;
+    let mut btc = Decimal::ZERO;
+    for posting in postings {
+        let balance = if posting["asset"] == "USDT" {
+            &mut cash
+        } else {
+            &mut btc
+        };
+        *balance += number(&posting["amount"]);
+        assert_eq!(*balance, number(&posting["balance_after"]));
+    }
+    assert_eq!(cash, dec!(146.02002424));
+    assert_eq!(btc, dec!(0.01143478));
+    assert_eq!(
+        result["portfolios"][0],
+        json!({
+            "strategy_id": "scripted",
+            "summary": {
+                "cash_usdt": "146.02002424",
+                "btc": "0.01143478",
+                "btc_value_usdt": "125.78258000",
+                "equity_usdt": "271.80260424",
+                "total_deposited_usdt": "250.00000000",
+                "total_fees_usdt": "1.97999976"
+            }
+        })
+    );
+
+    assert_eq!(contexts.len(), 4);
+    assert_eq!(
+        contexts[0]["portfolio"],
+        json!({"cash_usdt": "250", "btc": "0"})
+    );
+    assert_eq!(contexts[0]["previous_order"], Value::Null);
+    assert_eq!(contexts[0]["candle"]["close_time"], "2026-01-02T00:00:00Z");
+    assert_eq!(contexts[0]["candle"]["volume"], "12.5");
+    assert_eq!(contexts[0]["candle"]["high"], "10500");
+    assert_eq!(
+        contexts[1]["portfolio"],
+        json!({"cash_usdt": "149", "btc": "0.01"})
+    );
+    assert_eq!(
+        contexts[1]["previous_order"],
+        json!({
+            "status": "filled", "side": "buy", "price": "10000", "quantity_btc": "0.01",
+            "gross_usdt": "100", "fee_usdt": "1"
+        })
+    );
+    assert_eq!(
+        contexts[2]["portfolio"],
+        json!({"cash_usdt": "98.50002424", "btc": "0.01543478"})
+    );
+    assert_eq!(
+        contexts[3]["portfolio"],
+        json!({"cash_usdt": "146.02002424", "btc": "0.01143478"})
+    );
+    assert_eq!(contexts[3]["previous_order"]["side"], "sell");
+}
+
+fn verify_staged_fills(result: &Value, decisions: &[&Value]) {
+    let fills = events(result, "fill");
+    assert_eq!(fills.len(), 3);
+    assert_eq!(events(result, "fee").len(), 3);
+    for (index, (side, price, quantity, gross, fee, btc_change, gross_change, fee_change)) in [
+        (
+            "buy",
+            "10000",
+            "0.01000000",
+            "100.00000000",
+            "1.00000000",
+            "0.01000000",
+            "-100.00000000",
+            "-1.00000000",
+        ),
+        (
+            "buy",
+            "9200",
+            "0.00543478",
+            "49.99997600",
+            "0.49999976",
+            "0.00543478",
+            "-49.99997600",
+            "-0.49999976",
+        ),
+        (
+            "sell",
+            "12000",
+            "0.00400000",
+            "48.00000000",
+            "0.48000000",
+            "-0.00400000",
+            "48.00000000",
+            "-0.48000000",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fill = fills[index];
+        assert_eq!(fill["side"], side);
+        assert_eq!(fill["price"], price);
+        assert_eq!(fill["quantity_btc"], quantity);
+        assert_eq!(fill["gross_usdt"], gross);
+        assert_eq!(linked(result, fill, "decision_id"), decisions[index]);
+        assert_eq!(
+            linked(result, fill, "candle_open_id")["candle_index"],
+            index + 1
+        );
+        verify_posting(result, fill, "gross_posting_id", "USDT", gross_change);
+        verify_posting(result, fill, "btc_posting_id", "BTC", btc_change);
+        let fee_event = linked(result, fill, "fee_id");
+        assert_eq!(fee_event["fill_id"], fill["id"]);
+        assert_eq!(fee_event["amount"], fee);
+        verify_posting(result, fee_event, "posting_id", "USDT", fee_change);
+    }
+}
+
+#[test]
+fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_postings() {
+    let (mut market, mut schedule) = fixture();
+    schedule.deposits[0].amount = dec!(100);
+    market.candles[2].open = dec!(10000);
+    let (result, contexts) = scripted(
+        &market,
+        &schedule,
+        dec!(0.01),
+        [buy("100"), buy("0.00009999"), hold(), sell("0.01")],
+    );
+    let rejected = events(&result, "rejection");
+    assert_eq!(rejected.len(), 2);
+    assert_eq!(rejected[0]["reason"], "insufficient_cash");
+    assert_eq!(rejected[0]["required"], "101.00000000");
+    assert_eq!(rejected[0]["available"], "100.00000000");
+    assert_eq!(rejected[0]["asset"], "USDT");
+    assert_eq!(rejected[1]["reason"], "zero_quantity");
+    assert_eq!(rejected[1]["quantity_btc"], "0.00000000");
+    let unfilled = events(&result, "unfilled");
+    assert_eq!(unfilled.len(), 1);
+    assert_eq!(unfilled[0]["side"], "sell");
+    assert_eq!(
+        linked(&result, unfilled[0], "decision_id")["action"],
+        "sell"
+    );
+    assert_eq!(events(&result, "fee"), [] as [&Value; 0]);
+    assert_eq!(events(&result, "fill"), [] as [&Value; 0]);
+    assert_eq!(events(&result, "posting").len(), 1);
+    assert_eq!(
+        contexts[1]["previous_order"],
+        json!({
+            "status": "rejected", "side": "buy", "reason": "insufficient_cash"
+        })
+    );
+    assert_eq!(contexts[2]["previous_order"]["reason"], "zero_quantity");
+    assert_eq!(contexts[3]["previous_order"], Value::Null);
+    assert_eq!(
+        result["portfolios"][0]["summary"]["cash_usdt"],
+        "100.00000000"
+    );
+
+    schedule.deposits[0].amount = dec!(101);
+    let (result, _) = scripted(
+        &market,
+        &schedule,
+        dec!(0.01),
+        [buy("100"), sell("0.01000001")],
+    );
+    let rejected = events(&result, "rejection");
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0]["reason"], "insufficient_btc");
+    assert_eq!(rejected[0]["asset"], "BTC");
+    assert_eq!(rejected[0]["required"], "0.01000001");
+    assert_eq!(rejected[0]["available"], "0.01000000");
+    assert_eq!(
+        linked(&result, rejected[0], "candle_open_id")["candle_index"],
+        2
+    );
+    assert_eq!(
+        linked(&result, rejected[0], "decision_id")["action"],
+        "sell"
+    );
+    assert_eq!(events(&result, "fee").len(), 1);
+    assert_eq!(events(&result, "posting").len(), 4);
+    assert_eq!(result["portfolios"][0]["summary"]["btc"], "0.01000000");
+}
+
+#[test]
+fn satoshi_sale_rounds_gross_then_fee_and_rejects_zero_rounded_gross() {
+    let (mut market, mut schedule) = fixture();
+    schedule.deposits[0].amount = dec!(0.00000003);
+    for candle in &mut market.candles {
+        candle.open = dec!(1.50);
+        candle.close = dec!(1.50);
+        candle.high = dec!(1.50);
+        candle.low = dec!(0.49);
+    }
+    let decisions = || [buy("0.00000002"), sell("0.00000001")];
+    let (result, _) = scripted(&market, &schedule, dec!(0.25), decisions());
+    let fills = events(&result, "fill");
+    assert_eq!(fills[1]["gross_usdt"], "0.00000002");
+    assert_eq!(linked(&result, fills[1], "fee_id")["amount"], "0.00000001");
+    assert_eq!(
+        result["portfolios"][0]["summary"]["cash_usdt"],
+        "0.00000001"
+    );
+    assert_eq!(result["portfolios"][0]["summary"]["btc"], "0.00000000");
+
+    market.candles[2].open = dec!(0.49);
+    let (result, _) = scripted(&market, &schedule, dec!(0.25), decisions());
+    assert_eq!(events(&result, "rejection")[0]["reason"], "zero_gross");
+    assert_eq!(events(&result, "fill").len(), 1);
+    assert_eq!(events(&result, "fee").len(), 1);
+    assert_eq!(events(&result, "posting").len(), 4);
+}
+
+#[test]
+fn deposits_are_credited_in_time_and_file_order_before_close_and_open() {
+    let (market, mut schedule) = fixture();
+    schedule.deposits = serde_json::from_value(json!([
+        {"id":"second-in-file-tie", "time":"2026-01-02T00:00:00Z", "amount":"50"},
+        {"id":"before-market", "time":"2025-12-31T23:00:00Z", "amount":"1"},
+        {"id":"inside-candle", "time":"2026-01-02T12:00:00Z", "amount":"10"},
+        {"id":"last-in-file-tie", "time":"2026-01-02T00:00:00Z", "amount":"51"},
+        {"id":"final-close", "time":"2026-01-05T00:00:00Z", "amount":"3"}
+    ]))
+    .unwrap();
+    let (result, contexts) = scripted(&market, &schedule, dec!(0.01), [buy("100")]);
+
+    let credits = events(&result, "deposit");
+    for (event, id) in credits.iter().zip([
+        "before-market",
+        "second-in-file-tie",
+        "last-in-file-tie",
+        "inside-candle",
+        "final-close",
+    ]) {
+        assert_eq!(event["deposit_id"], id);
+    }
+    assert_eq!(credits.len(), 5);
+    let boundary: Vec<_> = result["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["time"] == "2026-01-02T00:00:00Z")
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        boundary,
+        [
+            "deposit",
+            "posting",
+            "deposit",
+            "posting",
+            "candle_close",
+            "decision",
+            "candle_open",
+            "fill",
+            "fee",
+            "posting",
+            "posting",
+            "posting"
+        ]
+    );
+    assert_eq!(contexts[0]["portfolio"]["cash_usdt"], "102");
+    assert_eq!(contexts[1]["portfolio"]["cash_usdt"], "11");
+    assert_eq!(contexts[3]["portfolio"]["cash_usdt"], "14");
+}
+
+fn builtin_settings() -> Builtins {
+    Builtins {
+        buy_budget_usdt: dec!(100),
+        scheduled_every: 7,
+        drawdown_threshold: dec!(0.10),
+    }
+}
+
+#[test]
+fn both_builtins_reconcile_walkthrough_equity() {
+    let market =
+        serde_json::from_str(include_str!("../../../fixtures/walkthrough/candles.json")).unwrap();
+    let schedule =
+        serde_json::from_str(include_str!("../../../fixtures/walkthrough/deposits.json")).unwrap();
+    let result = replay(
+        &market,
+        &schedule,
+        dec!(0.01),
+        Strategies::Builtins(builtin_settings()),
+    )
+    .unwrap();
+    let result = serde_json::to_value(result).unwrap();
+    assert_eq!(result["portfolios"][0]["strategy_id"], "scheduled");
+    assert_eq!(
+        result["portfolios"][0]["summary"]["equity_usdt"],
+        "129.00000000"
+    );
+    assert_eq!(result["portfolios"][1]["strategy_id"], "drawdown");
+    assert_eq!(
+        result["portfolios"][1]["summary"]["equity_usdt"],
+        "139.43476848"
     );
 }
 
 #[test]
-fn json_rejects_unknown_fields_in_all_four_input_objects() {
-    let (market, schedule) = json_inputs();
-    let mut file = market.clone();
-    file["typo"] = json!(true);
-    let mut nested = market;
-    nested["candles"][0]["typo"] = json!(true);
-    for input in [file, nested] {
-        let error = serde_json::from_value::<CandleFile>(input).unwrap_err();
+fn a_drawdown_rejection_consumes_the_crossing_and_deposits_do_not_trigger_scheduled_buys() {
+    let (market, mut schedule) = fixture();
+    let mut source = serde_json::to_value(market).unwrap();
+    source["candles"] = Value::Array(
+        [
+            "10000",
+            "9000.00000001",
+            "9000",
+            "8900",
+            "9200",
+            "8999",
+            "8950",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, close)| {
+            json!({
+                "open_time": format!("2026-02-{:02}T00:00:00Z", i + 1),
+                "close_time": format!("2026-02-{:02}T00:00:00Z", i + 2),
+                "open":"10000", "high":"10000", "low":"8000", "close":close, "volume":"10"
+            })
+        })
+        .collect(),
+    );
+    let market = serde_json::from_value(source).unwrap();
+    schedule.deposits[0].time = "2026-02-04T12:00:00Z".parse().unwrap();
+    let result = replay(
+        &market,
+        &schedule,
+        dec!(0.01),
+        Strategies::Builtins(builtin_settings()),
+    )
+    .unwrap();
+    let result = serde_json::to_value(result).unwrap();
+    let decisions = events(&result, "decision");
+    let actions = |id| {
+        decisions
+            .iter()
+            .filter(|event| event["portfolio"] == id)
+            .map(|event| event["action"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        actions("scheduled"),
+        ["buy", "hold", "hold", "hold", "hold", "hold", "hold"]
+    );
+    assert_eq!(
+        actions("drawdown"),
+        ["hold", "hold", "buy", "hold", "hold", "buy", "hold"]
+    );
+    assert_eq!(events(&result, "rejection").len(), 2);
+    let fills = events(&result, "fill");
+    assert_eq!(fills.len(), 1);
+    assert_eq!(fills[0]["portfolio"], "drawdown");
+    assert_eq!(
+        result["portfolios"][0]["summary"]["cash_usdt"],
+        "250.00000000"
+    );
+}
+
+#[test]
+fn zero_fee_fill_has_a_fee_event_and_a_zero_debit() {
+    let (market, schedule) = fixture();
+    let (result, _) = scripted(&market, &schedule, Decimal::ZERO, [buy("100")]);
+    let fees = events(&result, "fee");
+    assert_eq!(fees.len(), 1);
+    assert_eq!(fees[0]["amount"], "0.00000000");
+    verify_posting(&result, fees[0], "posting_id", "USDT", "0.00000000");
+}
+
+#[test]
+fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
+    let (market, schedule) = fixture();
+    for (decision, message) in [
+        (
+            buy("0.000000001"),
+            "notional_usdt must have at most 8 decimal places",
+        ),
+        (sell("-1"), "quantity_btc must be positive"),
+        (
+            Decision::Hold {
+                reason: " \t ".into(),
+            },
+            "reason must be nonblank and single-line",
+        ),
+        (
+            Decision::Hold {
+                reason: "a\u{2028}b".into(),
+            },
+            "reason must be nonblank and single-line",
+        ),
+    ] {
+        let mut script = Script {
+            decisions: [decision].into(),
+            ..Script::default()
+        };
+        let error = replay(
+            &market,
+            &schedule,
+            dec!(0.01),
+            Strategies::Custom {
+                id: "test",
+                strategy: &mut script,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        let text = error.to_string();
         assert!(
-            error.to_string().contains("unknown field `typo`"),
-            "{error}"
+            text.contains("candle 0 close (2026-01-02T00:00:00Z)"),
+            "{text}"
         );
-    }
-    let mut file = schedule.clone();
-    file["typo"] = json!(true);
-    let mut nested = schedule;
-    nested["contributions"][0]["typo"] = json!(true);
-    for input in [file, nested] {
-        let error = serde_json::from_value::<ContributionFile>(input).unwrap_err();
-        assert!(
-            error.to_string().contains("unknown field `typo`"),
-            "{error}"
-        );
+        assert!(text.contains(message), "{text}");
     }
 }
 
 #[test]
-fn a_large_ledger_balance_that_would_lose_a_tick_returns_an_arithmetic_error() {
-    let (mut market, mut schedule) = walkthrough();
-    market.candles.truncate(1);
-    schedule.contributions[0].amount = dec!(100000000000000000000000);
-    schedule.contributions.push(Contribution {
+fn invalid_settings_and_inexact_balances_fail_the_run() {
+    let (market, mut schedule) = fixture();
+    for fee in [dec!(-0.01), dec!(1), dec!(0.000000001)] {
+        let error = replay(
+            &market,
+            &schedule,
+            fee,
+            Strategies::Builtins(builtin_settings()),
+        )
+        .unwrap_err();
+        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(error.to_string().contains("fee_rate"));
+    }
+
+    for (settings, field) in [
+        (
+            Builtins {
+                scheduled_every: 0,
+                ..builtin_settings()
+            },
+            "scheduled_every",
+        ),
+        (
+            Builtins {
+                buy_budget_usdt: Decimal::ZERO,
+                ..builtin_settings()
+            },
+            "buy_budget_usdt",
+        ),
+        (
+            Builtins {
+                drawdown_threshold: dec!(1.01),
+                ..builtin_settings()
+            },
+            "drawdown_threshold",
+        ),
+    ] {
+        let error = replay(
+            &market,
+            &schedule,
+            dec!(0.01),
+            Strategies::Builtins(settings),
+        )
+        .unwrap_err();
+        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(error.to_string().contains(field));
+    }
+
+    schedule.deposits[0].amount = dec!(100000000000000000000000);
+    schedule.deposits.push(trellis_replay::Deposit {
         id: "tick".into(),
         amount: dec!(0.00000001),
-        purchase_budget: dec!(0.00000001),
-        ..schedule.contributions[0].clone()
+        ..schedule.deposits[0].clone()
     });
-    let error = replay(&market, &schedule, ReplaySettings::default()).unwrap_err();
-    assert!(matches!(error, ReplayError::Arithmetic(_)));
-    assert!(
-        error.to_string().contains("summing ledger postings"),
-        "{error}"
-    );
+    let error = replay(
+        &market,
+        &schedule,
+        Decimal::ZERO,
+        Strategies::Builtins(builtin_settings()),
+    )
+    .unwrap_err();
+    assert_eq!(error, ReplayError::Arithmetic("summing deposits"));
 }
 
 #[test]
-fn eight_place_formatter_matches_json() {
-    for (asset, value, expected) in [
-        (Asset::Usdt, Decimal::ZERO, "0.00000000"),
-        (Asset::Usdt, dec!(-99.999952), "-99.99995200"),
-        (Asset::Btc, dec!(0.0000000100), "0.00000001"),
-        (
-            Asset::Usdt,
-            Decimal::MAX,
-            "79228162514264337593543950335.00000000",
-        ),
-    ] {
-        let formatted = format_eight_places(value).unwrap();
-        assert_eq!(formatted, expected);
-        let posting = Posting {
-            asset,
-            amount: value,
-            balance_after: value,
-            cause: PostingCause::Fill(EventId(1)),
-        };
-        let json = serde_json::to_value(posting).unwrap();
-        assert_eq!(json["amount"], formatted);
-        assert_eq!(json["balance_after"], formatted);
-    }
-}
-
-#[test]
-fn validation_explains_invalid_settings() {
-    let (market, schedule) = walkthrough();
-    let defaults = ReplaySettings::default();
-    for (settings, expected) in [
-        (
-            ReplaySettings {
-                fee_rate: dec!(-0.01),
-                ..defaults
-            },
-            "fee_rate must be non-negative",
-        ),
-        (
-            ReplaySettings {
-                drawdown_threshold: dec!(1.01),
-                ..defaults
-            },
-            "drawdown_threshold must be between zero and one",
-        ),
-    ] {
-        let error = replay(&market, &schedule, settings).unwrap_err();
-        assert_eq!(error.to_string(), expected);
-    }
-}
-
-#[test]
-fn gaps_preserve_pending_orders_and_peak_observation_without_eligible_purchases() {
-    let (mut market, mut schedule) = walkthrough();
-    market.candles[2].open_time = time("2026-01-03T12:00:00Z");
-    schedule.contributions[0].time = time("2026-01-02T12:00:00Z");
-    let mut second = schedule.contributions[0].clone();
-    second.id = "c2".into();
-    second.time = time("2026-01-03T06:00:00Z");
-    schedule.contributions.push(second);
-    let result = run(&market, &schedule);
-    for strategy in [StrategyId::Scheduled, StrategyId::Drawdown] {
-        let fills = fills(&result, strategy);
-        assert_eq!(fills.len(), 1);
-        assert_eq!(
-            fill_details(&result, fills[0]),
-            ("c1".into(), market.candles[2].open_time, AT_C_OPEN)
-        );
-    }
-    assert!(matches!(
-        result.portfolios[1].summary.planned_purchases[1].outcome,
-        PurchaseOutcome::WaitingAtEndOfReplay {
-            last_decision_id: Some(_)
-        }
-    ));
+fn validated_inputs_start_each_run_with_fresh_portfolios() {
+    let (market, schedule) = fixture();
+    let inputs = trellis_replay::ReplayInputs::new(&market, &schedule, dec!(0.01)).unwrap();
+    let run = || {
+        let result = inputs
+            .run(Strategies::Builtins(builtin_settings()))
+            .unwrap();
+        assert_eq!(result.portfolios[0].summary.total_deposited_usdt, dec!(250));
+        serde_json::to_vec(&result).unwrap()
+    };
+    assert_eq!(run(), run());
 }

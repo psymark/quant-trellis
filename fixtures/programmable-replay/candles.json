@@ -1,0 +1,12 @@
+{
+  "schema": "quant-trellis.candles.v1",
+  "instrument": "BTC/USDT",
+  "interval": "1d",
+  "source": {"kind": "synthetic"},
+  "candles": [
+    {"open_time":"2026-01-01T00:00:00Z","close_time":"2026-01-02T00:00:00Z","open":"10000","high":"10500","low":"9800","close":"10000","volume":"12.5"},
+    {"open_time":"2026-01-02T00:00:00Z","close_time":"2026-01-03T00:00:00Z","open":"10000","high":"10100","low":"8900","close":"9000","volume":"15"},
+    {"open_time":"2026-01-03T00:00:00Z","close_time":"2026-01-04T00:00:00Z","open":"9200","high":"11300","low":"9100","close":"11000","volume":"10"},
+    {"open_time":"2026-01-04T00:00:00Z","close_time":"2026-01-05T00:00:00Z","open":"12000","high":"12200","low":"10900","close":"11000","volume":"20"}
+  ]
+}

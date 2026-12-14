@@ -1,13 +1,6 @@
-//! Deterministic offline replay for two independent BTC/USDT portfolios.
-//!
-//! [`replay`] validates the candles, the contribution schedule, and the
-//! settings, then returns one ordered trace of events and a summary for
-//! each portfolio. The "Replay rules" section of `docs/replay.md` in the
-//! repository is the one authoritative statement of event order, sizing,
-//! rounding, cash checks, and valuation. The module comments only point
-//! to it.
-
+//! Deterministic long-only spot replay. Strategies only see completed candles.
 mod arithmetic;
+mod contract;
 mod execution;
 mod input;
 mod ledger;
@@ -18,12 +11,19 @@ mod schedule;
 mod strategy;
 
 pub use arithmetic::format_eight_places;
-pub use market::{Candle, CandleFile};
-pub use replay::{ReplayError, ReplaySettings, replay};
+pub use contract::*;
+pub use input::read_decimal;
+pub use market::{Candle, CandleFile, CandleSource, import_binance};
+pub use replay::{ReplayError, ReplayInputs, replay};
 pub use result::{
-    Asset, DecisionAction, DecisionReason, DrawdownObservation, Event, EventId, EventKind,
-    PlannedPurchaseSummary, PortfolioResult, PortfolioSummary, Posting, PostingCause,
-    PurchaseLinks, PurchaseOutcome, RejectionReason, ReplayResult, ReplayRules, ResultSettings,
-    StrategyId, StrategyObservation, format_timestamp,
+    Asset, Event, EventId, EventKind, PortfolioResult, PortfolioSummary, Posting, RejectionReason,
+    ReplayResult,
 };
-pub use schedule::{Contribution, ContributionFile};
+pub use schedule::{Deposit, DepositFile};
+pub use strategy::{BUILTIN_STRATEGIES, BuiltinIdentity};
+
+use sha2::{Digest, Sha256};
+
+pub fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}

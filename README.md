@@ -1,17 +1,28 @@
 # Quant Trellis
 
-Quant Trellis is a self-hosted quantitative research and trading project in Rust. The goal is to let people and agents run reproducible strategy experiments, inspect every decision, and take a tested strategy from backtest to paper trading and human-authorized live trading.
+Quant Trellis is a self-hosted quantitative research and trading project in Rust. The current CLI runs offline, long-only BTC/USDT spot backtests. It traces deposits, decisions, simulated fills, fees and balances. Paper and live trading are future milestones.
 
-[Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
+[Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md) · [Replay guide](docs/replay.md)
 
 ## Run the offline replay
 
-Run these commands from the repository root with Rust 1.88 or newer and Cargo. The first build downloads dependencies from crates.io. Once they are cached, the replay runs offline with bundled synthetic data and requires no exchange keys, paid data, or LLM.
+From the repository root, use Rust 1.88 or newer with Cargo. The first build downloads locked dependencies. After that, the synthetic examples run offline without exchange keys.
+
+Compare scheduled and drawdown buys on the same candles and deposits.
 
 ```sh
-cargo run -q -p trellis-cli -- replay --candles fixtures/walkthrough/candles.json --contributions fixtures/walkthrough/contributions.json
-cargo run -q -p trellis-cli -- replay --candles fixtures/walkthrough/candles.json --contributions fixtures/walkthrough/contributions.json --format json
-cargo test --workspace
+cargo run --locked -q -p trellis-cli -- replay \
+  --candles fixtures/walkthrough/candles.json --deposits fixtures/walkthrough/deposits.json
 ```
 
-The [replay guide](docs/replay.md) explains the output, traces it through the code, and includes a short exercise.
+Run the [example Python strategy](examples/staged_entry.py) with CPython 3.11 or newer. Only run trusted strategies. They have your local user privileges.
+
+```sh
+cargo run --locked -q -p trellis-cli -- replay \
+  --candles fixtures/programmable-replay/candles.json \
+  --deposits fixtures/programmable-replay/deposits.json \
+  --strategy examples/staged_entry.py --format json
+cargo test --locked --workspace
+```
+
+The example makes two buys and a partial sale. Its final equity is **271.80260424 USDT**. The [guide](docs/replay.md) walks through the accounting, strategy interface, data import and reproducibility checks.

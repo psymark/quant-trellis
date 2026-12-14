@@ -1,18 +1,33 @@
-//! Size, price, and check one fill attempt at a candle open.
-//! `docs/replay.md` (Replay rules) states the sizing, rounding, and cash rules.
+//! Size, price, and check one order at a candle open.
 
 use rust_decimal::Decimal;
 
 use crate::{
-    ReplayError,
+    Balances, ReplayError, Side,
     arithmetic::{add_postings, floor_btc_quantity, round_usdt},
-    result::RejectionReason,
+    result::{Asset, RejectionReason},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum Order {
+    Buy { notional_usdt: Decimal },
+    Sell { quantity_btc: Decimal },
+}
+
+impl Order {
+    pub fn side(self) -> Side {
+        match self {
+            Self::Buy { .. } => Side::Buy,
+            Self::Sell { .. } => Side::Sell,
+        }
+    }
+}
+
 pub(crate) struct Trade {
-    pub quantity: Decimal,
-    pub cost: Decimal,
-    pub fee: Decimal,
+    pub side: Side,
+    pub quantity_btc: Decimal,
+    pub gross_usdt: Decimal,
+    pub fee_usdt: Decimal,
 }
 
 pub(crate) enum FillAttempt {
@@ -20,40 +35,64 @@ pub(crate) enum FillAttempt {
     Rejected {
         reason: RejectionReason,
         trade: Trade,
+        asset: Asset,
         required: Decimal,
+        available: Decimal,
     },
 }
 
 pub(crate) fn attempt_fill(
-    budget: Decimal,
+    order: Order,
     open: Decimal,
-    cash: Decimal,
+    balances: Balances,
     fee_rate: Decimal,
 ) -> Result<FillAttempt, ReplayError> {
-    let quantity =
-        floor_btc_quantity(budget, open).ok_or(ReplayError::Arithmetic("sizing a purchase"))?;
-    let cost =
-        round_usdt(quantity, open).ok_or(ReplayError::Arithmetic("calculating purchase cost"))?;
-    let fee =
-        round_usdt(cost, fee_rate).ok_or(ReplayError::Arithmetic("calculating purchase fee"))?;
-    let required =
-        add_postings(cost, fee).ok_or(ReplayError::Arithmetic("adding purchase cost and fee"))?;
+    let quantity_btc = match order {
+        Order::Buy { notional_usdt } => floor_btc_quantity(notional_usdt, open)
+            .ok_or(ReplayError::Arithmetic("sizing a buy"))?,
+        Order::Sell { quantity_btc } => quantity_btc,
+    };
+    let gross_usdt =
+        round_usdt(quantity_btc, open).ok_or(ReplayError::Arithmetic("calculating gross value"))?;
+    let fee_usdt = round_usdt(gross_usdt, fee_rate)
+        .ok_or(ReplayError::Arithmetic("calculating a trade fee"))?;
+    let side = order.side();
+    let (asset, required, available, insufficient) = match side {
+        Side::Buy => (
+            Asset::Usdt,
+            add_postings(gross_usdt, fee_usdt)
+                .ok_or(ReplayError::Arithmetic("adding gross value and fee"))?,
+            balances.cash_usdt,
+            RejectionReason::InsufficientCash,
+        ),
+        Side::Sell => (
+            Asset::Btc,
+            quantity_btc,
+            balances.btc,
+            RejectionReason::InsufficientBtc,
+        ),
+    };
 
     let trade = Trade {
-        quantity,
-        cost,
-        fee,
+        side,
+        quantity_btc,
+        gross_usdt,
+        fee_usdt,
     };
-    let reason = if quantity.is_zero() {
+    let reason = if quantity_btc.is_zero() {
         RejectionReason::ZeroQuantity
-    } else if cash < required {
-        RejectionReason::InsufficientFunds
+    } else if gross_usdt.is_zero() {
+        RejectionReason::ZeroGross
+    } else if available < required {
+        insufficient
     } else {
         return Ok(FillAttempt::Filled(trade));
     };
     Ok(FillAttempt::Rejected {
         reason,
         trade,
+        asset,
         required,
+        available,
     })
 }

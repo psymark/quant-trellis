@@ -1,0 +1,39 @@
+BTC/USDT | quant-trellis.replay.v2 | next-open fills
+Settings buy_budget_usdt=100 drawdown_threshold=0.10 fee_rate=0.01 scheduled_every=7
+Strategy "scheduled" v2.0.0
+Strategy "drawdown" v2.0.0
+
+#1 2026-01-01T00:00:00Z  "scheduled" deposit amount=110.00000000 deposit_id=c1 posting_id=#2
+#2 2026-01-01T00:00:00Z  "scheduled" posting amount=110.00000000 asset=USDT balance_after=110.00000000 cause_id=#1
+#3 2026-01-01T00:00:00Z  "drawdown" deposit amount=110.00000000 deposit_id=c1 posting_id=#4
+#4 2026-01-01T00:00:00Z  "drawdown" posting amount=110.00000000 asset=USDT balance_after=110.00000000 cause_id=#3
+#5 2026-01-01T00:00:00Z  candle_open candle=A candle_index=0 open=10000
+#6 2026-01-02T00:00:00Z  candle_close candle=A candle_index=0 close=10000 high=10000 low=10000 open=10000 open_time="2026-01-01T00:00:00Z" volume=10
+#7 2026-01-02T00:00:00Z  "scheduled" decision action=buy candle_close_id=#6 notional_usdt=100 reason="Scheduled entry"
+#8 2026-01-02T00:00:00Z  "drawdown" decision action=hold candle_close_id=#6 reason="Close is above the drawdown trigger"
+#9 2026-01-02T00:00:00Z  candle_open candle=B candle_index=1 open=10000
+#10 2026-01-02T00:00:00Z  "scheduled" fill btc_posting_id=#13 candle_open_id=#9 decision_id=#7 fee_id=#11 gross_posting_id=#12 gross_usdt=100.00000000 price=10000 quantity_btc=0.01000000 side=buy
+#11 2026-01-02T00:00:00Z  "scheduled" fee amount=1.00000000 currency=USDT fill_id=#10 posting_id=#14
+#12 2026-01-02T00:00:00Z  "scheduled" posting amount=-100.00000000 asset=USDT balance_after=10.00000000 cause_id=#10
+#13 2026-01-02T00:00:00Z  "scheduled" posting amount=0.01000000 asset=BTC balance_after=0.01000000 cause_id=#10
+#14 2026-01-02T00:00:00Z  "scheduled" posting amount=-1.00000000 asset=USDT balance_after=9.00000000 cause_id=#11
+#15 2026-01-02T12:00:00Z  "scheduled" deposit amount=110.00000000 deposit_id=c2 posting_id=#16
+#16 2026-01-02T12:00:00Z  "scheduled" posting amount=110.00000000 asset=USDT balance_after=119.00000000 cause_id=#15
+#17 2026-01-02T12:00:00Z  "drawdown" deposit amount=110.00000000 deposit_id=c2 posting_id=#18
+#18 2026-01-02T12:00:00Z  "drawdown" posting amount=110.00000000 asset=USDT balance_after=220.00000000 cause_id=#17
+#19 2026-01-03T00:00:00Z  candle_close candle=B candle_index=1 close=9000 high=10000 low=9000 open=10000 open_time="2026-01-02T00:00:00Z" volume=10
+#20 2026-01-03T00:00:00Z  "scheduled" decision action=hold candle_close_id=#19 reason="Between scheduled entries"
+#21 2026-01-03T00:00:00Z  "drawdown" decision action=buy candle_close_id=#19 notional_usdt=100 reason="Close reached the drawdown trigger"
+#22 2026-01-03T00:00:00Z  candle_open candle=C candle_index=2 open=9200
+#23 2026-01-03T00:00:00Z  "drawdown" fill btc_posting_id=#26 candle_open_id=#22 decision_id=#21 fee_id=#24 gross_posting_id=#25 gross_usdt=99.99995200 price=9200 quantity_btc=0.01086956 side=buy
+#24 2026-01-03T00:00:00Z  "drawdown" fee amount=0.99999952 currency=USDT fill_id=#23 posting_id=#27
+#25 2026-01-03T00:00:00Z  "drawdown" posting amount=-99.99995200 asset=USDT balance_after=120.00004800 cause_id=#23
+#26 2026-01-03T00:00:00Z  "drawdown" posting amount=0.01086956 asset=BTC balance_after=0.01086956 cause_id=#23
+#27 2026-01-03T00:00:00Z  "drawdown" posting amount=-0.99999952 asset=USDT balance_after=119.00004848 cause_id=#24
+#28 2026-01-04T00:00:00Z  candle_close candle=C candle_index=2 close=12000 high=12000 low=9200 open=9200 open_time="2026-01-03T00:00:00Z" volume=10
+#29 2026-01-04T00:00:00Z  "scheduled" decision action=hold candle_close_id=#28 reason="Between scheduled entries"
+#30 2026-01-04T00:00:00Z  "drawdown" decision action=hold candle_close_id=#28 reason="Close is above the drawdown trigger"
+
+Final balances
+"scheduled" btc=0.01000000 btc_value_usdt=120.00000000 cash_usdt=119.00000000 equity_usdt=239.00000000 total_deposited_usdt=220.00000000 total_fees_usdt=1.00000000
+"drawdown" btc=0.01086956 btc_value_usdt=130.43472000 cash_usdt=119.00004848 equity_usdt=249.43476848 total_deposited_usdt=220.00000000 total_fees_usdt=0.99999952
