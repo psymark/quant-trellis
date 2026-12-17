@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[1]
-HOLD = """TRELLIS_API_VERSION = 1
+HOLD = """TRELLIS_API_VERSION = 2
 STRATEGY_ID = "benchmark-hold"
 STRATEGY_VERSION = "1.0.0"
 
@@ -34,11 +34,11 @@ def prepare(directory, count):
     strategy = directory / "hold.py"
     strategy.write_text(HOLD, encoding="utf-8")
     deposits.write_text(json.dumps({
-        "schema": "quant-trellis.deposits.v1", "currency": "USDT", "deposits": [],
+        "schema": "quant-trellis.deposits.v2", "asset": "USDT", "deposits": [],
     }), encoding="utf-8")
     # Write incrementally so larger inputs do not require a second in-memory market.
     with candles.open("w", encoding="utf-8") as output:
-        output.write('{"schema":"quant-trellis.candles.v1","instrument":"BTC/USDT",'
+        output.write('{"schema":"quant-trellis.candles.v2","trading_pair":"BTC/USDT",'
                      '"interval":"1m","source":{"kind":"synthetic"},"candles":[')
         start = datetime(2025, 1, 1)
         for i in range(count):
@@ -93,7 +93,7 @@ def main():
                 for fmt in ("json", "text"):
                     if args.format not in (fmt, "both"):
                         continue
-                    command = [binary, "replay", "--candles", candles, "--deposits", deposits,
+                    command = [binary, "backtest", "--candles", candles, "--deposits", deposits,
                                "--format", fmt]
                     if mode == "python":
                         command.extend(["--strategy", strategy, "--python", sys.executable])

@@ -8,10 +8,10 @@
 use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use trellis_replay::{Balances, CandleFile, Context, DepositFile, import_binance, sha256};
+use trellis_backtest::{CandleFile, Context, DepositFile, Positions, import_binance, sha256};
 
-const CANDLES: &str = include_str!("../../../fixtures/programmable-replay/candles.json");
-const DEPOSITS: &str = include_str!("../../../fixtures/programmable-replay/deposits.json");
+const CANDLES: &str = include_str!("../../../fixtures/programmable-backtest/candles.json");
+const DEPOSITS: &str = include_str!("../../../fixtures/programmable-backtest/deposits.json");
 const BINANCE_MS: &[u8] =
     b"1735603200000,10000.00000000,10500.01,9800.00,10001.01,12.54321000,1735689599999,0,0,0,0,0\n";
 const BINANCE_US: &[u8] = b"1735689600000000,10000.00000000,10500.01,9800.00,10001.01,12.54321000,1735775999999999,0,0,0,0,0\r\n";
@@ -37,8 +37,8 @@ fn binance_import_normalizes_inclusive_closes_and_hashes_raw_bytes() {
         assert_eq!(
             normalized,
             json!({
-                "schema": "quant-trellis.candles.v1",
-                "instrument": "BTC/USDT",
+                "schema": "quant-trellis.candles.v2",
+                "trading_pair": "BTC/USDT",
                 "interval": "1d",
                 "source": {
                     "kind": "binance_spot_csv",
@@ -189,7 +189,7 @@ fn candle_context_has_normalized_utc_and_ohlcv_without_labels() {
     let context = Context {
         candle_index: 0,
         candle: &market.candles[0],
-        portfolio: Balances::default(),
+        portfolio: Positions::default(),
         fee_rate: Decimal::ZERO,
         previous_order: None,
     };
@@ -248,7 +248,7 @@ fn deposits_are_independent_credits_through_final_close() {
         assert!(error.contains("deposit row 2"), "{error}");
         assert!(error.contains(diagnostic), "{error}");
     }
-    fixture["deposits"][0]["purchase_budget"] = json!("100");
+    fixture["deposits"][0]["extra"] = json!("100");
     assert!(serde_json::from_value::<DepositFile>(fixture).is_err());
 }
 
@@ -280,7 +280,25 @@ fn deposit_input_errors_identify_the_record_and_field() {
 }
 
 #[test]
-fn v1_documents_and_rows_require_named_fields() {
+fn inputs_reject_unsupported_schemas_and_unknown_fields() {
+    let mut market: CandleFile = serde_json::from_str(CANDLES).unwrap();
+    let final_close = market.validate().unwrap().close_time;
+    let mut deposits: DepositFile = serde_json::from_str(DEPOSITS).unwrap();
+    market.schema = "quant-trellis.candles.v999".into();
+    deposits.schema = "quant-trellis.deposits.v999".into();
+    assert!(market.validate().is_err());
+    assert!(deposits.validate(final_close).is_err());
+
+    let mut market: Value = serde_json::from_str(CANDLES).unwrap();
+    let mut deposits: Value = serde_json::from_str(DEPOSITS).unwrap();
+    market["extra"] = json!(true);
+    deposits["extra"] = json!(true);
+    assert!(serde_json::from_value::<CandleFile>(market).is_err());
+    assert!(serde_json::from_value::<DepositFile>(deposits).is_err());
+}
+
+#[test]
+fn documents_and_rows_require_named_fields() {
     let market: Value = serde_json::from_str(CANDLES).unwrap();
     let deposits: Value = serde_json::from_str(DEPOSITS).unwrap();
     let mut source = market.clone();
@@ -316,7 +334,7 @@ fn v1_documents_and_rows_require_named_fields() {
 }
 
 #[test]
-fn binance_import_only_emits_replayable_utc_years() {
+fn binance_import_only_emits_supported_utc_years() {
     let csv = |open: i64| format!("{open},1,1,1,1,1,{},0,0,0,0,0\n", open + 86_399_999);
     let first = -62_167_219_200_000_i64; // 0000-01-01 UTC, in milliseconds
     let error = import_binance(csv(first - 86_400_000).as_bytes(), "1d", "ms").unwrap_err();

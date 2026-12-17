@@ -7,15 +7,15 @@ use rust_decimal::Decimal;
 
 use crate::{
     Candle, CandleFile, Context, Deposit, DepositFile, Outcome, Strategies,
-    arithmetic::{add_postings, check_posting_precision, round_usdt},
+    arithmetic::{add_exact, check_precision, round_usdt},
     execution::{FillAttempt, Order, Trade, attempt_fill},
     ledger::Ledger,
-    result::{Asset, Event, EventId, EventKind, PortfolioResult, PortfolioSummary, ReplayResult},
+    result::{Asset, BacktestResult, Event, EventId, EventKind, PortfolioResult, PortfolioSummary},
     strategy::{Runner, to_order},
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum ReplayError {
+pub enum BacktestError {
     InvalidCandles(String),
     InvalidDeposits(String),
     InvalidInput(String),
@@ -24,7 +24,7 @@ pub enum ReplayError {
     Internal(&'static str),
 }
 
-impl fmt::Display for ReplayError {
+impl fmt::Display for BacktestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidCandles(message)
@@ -33,43 +33,43 @@ impl fmt::Display for ReplayError {
             Self::Arithmetic(operation) => {
                 write!(formatter, "decimal arithmetic failed while {operation}")
             }
-            Self::Internal(invariant) => write!(formatter, "internal replay error: {invariant}"),
+            Self::Internal(invariant) => write!(formatter, "internal backtest error: {invariant}"),
         }
     }
 }
 
-impl Error for ReplayError {}
+impl Error for BacktestError {}
 
 /// Validate the inputs and run each strategy over its own independent portfolio.
-pub fn replay(
+pub fn backtest(
     market: &CandleFile,
     schedule: &DepositFile,
     fee_rate: Decimal,
     strategies: Strategies<'_>,
-) -> Result<ReplayResult, ReplayError> {
-    ReplayInputs::new(market, schedule, fee_rate)?.run(strategies)
+) -> Result<BacktestResult, BacktestError> {
+    BacktestInputs::new(market, schedule, fee_rate)?.run(strategies)
 }
 
 /// Validated, borrowed inputs can be reused across runs. The CLI constructs these
 /// before starting a worker so invalid files never execute a strategy.
-pub struct ReplayInputs<'a> {
+pub struct BacktestInputs<'a> {
     candles: &'a [Candle],
     final_candle: &'a Candle,
     deposits: Vec<&'a Deposit>,
     fee_rate: Decimal,
 }
 
-impl<'a> ReplayInputs<'a> {
+impl<'a> BacktestInputs<'a> {
     pub fn new(
         market: &'a CandleFile,
         schedule: &'a DepositFile,
         fee_rate: Decimal,
-    ) -> Result<Self, ReplayError> {
+    ) -> Result<Self, BacktestError> {
         let final_candle = market.validate()?;
         schedule.validate(final_candle.close_time)?;
-        check_posting_precision("fee_rate", fee_rate).map_err(ReplayError::InvalidInput)?;
+        check_precision("fee_rate", fee_rate).map_err(BacktestError::InvalidInput)?;
         if !(Decimal::ZERO..Decimal::ONE).contains(&fee_rate) {
-            return Err(ReplayError::InvalidInput(
+            return Err(BacktestError::InvalidInput(
                 "fee_rate must be non-negative and less than one".into(),
             ));
         }
@@ -82,7 +82,7 @@ impl<'a> ReplayInputs<'a> {
         })
     }
 
-    pub fn run(&self, strategies: Strategies<'_>) -> Result<ReplayResult, ReplayError> {
+    pub fn run(&self, strategies: Strategies<'_>) -> Result<BacktestResult, BacktestError> {
         let fee_rate = self.fee_rate;
         let final_candle = self.final_candle;
         let mut portfolios: Vec<_> = Runner::new(strategies)?
@@ -145,7 +145,7 @@ impl<'a> ReplayInputs<'a> {
             .into_iter()
             .map(|portfolio| portfolio.into_result(final_candle.close))
             .collect::<Result<_, _>>()?;
-        Ok(ReplayResult {
+        Ok(BacktestResult {
             events: trace.events,
             portfolios,
         })
@@ -157,7 +157,7 @@ fn credit_through(
     remaining: &mut &[&Deposit],
     portfolios: &mut [Portfolio<'_>],
     trace: &mut Trace,
-) -> Result<(), ReplayError> {
+) -> Result<(), BacktestError> {
     while let Some((deposit, later)) = remaining
         .split_first()
         .filter(|(entry, _)| entry.time <= time)
@@ -189,9 +189,9 @@ impl<'a> Portfolio<'a> {
         }
     }
 
-    fn credit(&mut self, deposit: &Deposit, trace: &mut Trace) -> Result<(), ReplayError> {
-        let [deposit_id, posting_id] = trace.next_ids();
-        let posting = self.ledger.deposit(deposit.amount, deposit_id)?;
+    fn credit(&mut self, deposit: &Deposit, trace: &mut Trace) -> Result<(), BacktestError> {
+        let [deposit_id, ledger_entry_id] = trace.next_ids();
+        let ledger_entry = self.ledger.deposit(deposit.amount, deposit_id)?;
         trace.record_group(
             deposit.time,
             &self.id,
@@ -199,9 +199,9 @@ impl<'a> Portfolio<'a> {
                 EventKind::Deposit {
                     deposit_id: deposit.id.clone(),
                     amount: deposit.amount,
-                    posting_id,
+                    ledger_entry_id,
                 },
-                EventKind::Posting { posting },
+                EventKind::LedgerEntry { ledger_entry },
             ],
         );
         Ok(())
@@ -214,11 +214,11 @@ impl<'a> Portfolio<'a> {
         candle_close_id: EventId,
         fee_rate: Decimal,
         trace: &mut Trace,
-    ) -> Result<(), ReplayError> {
+    ) -> Result<(), BacktestError> {
         let context = Context {
             candle_index,
             candle,
-            portfolio: self.ledger.balances,
+            portfolio: self.ledger.positions,
             fee_rate,
             previous_order: self.previous_order.as_ref(),
         };
@@ -243,7 +243,7 @@ impl<'a> Portfolio<'a> {
         candle_open_id: EventId,
         fee_rate: Decimal,
         events: &mut Trace,
-    ) -> Result<(), ReplayError> {
+    ) -> Result<(), BacktestError> {
         let Some((decision_id, order)) = self.pending.take() else {
             self.previous_order = None;
             return Ok(());
@@ -251,7 +251,7 @@ impl<'a> Portfolio<'a> {
         let price = candle.open;
         let time = candle.open_time;
         self.previous_order = Some(
-            match attempt_fill(order, price, self.ledger.balances, fee_rate)? {
+            match attempt_fill(order, price, self.ledger.positions, fee_rate)? {
                 FillAttempt::Filled(trade) => {
                     self.record_fill(time, candle_open_id, decision_id, price, &trade, events)?
                 }
@@ -275,7 +275,7 @@ impl<'a> Portfolio<'a> {
                             required,
                             available,
                             quantity_btc: trade.quantity_btc,
-                            gross_usdt: trade.gross_usdt,
+                            gross_notional_usdt: trade.gross_notional_usdt,
                             fee_usdt: trade.fee_usdt,
                         },
                     );
@@ -297,15 +297,15 @@ impl<'a> Portfolio<'a> {
         price: Decimal,
         trade: &Trade,
         events: &mut Trace,
-    ) -> Result<Outcome, ReplayError> {
+    ) -> Result<Outcome, BacktestError> {
         let [
             fill_id,
             fee_id,
-            gross_posting_id,
-            btc_posting_id,
-            fee_posting_id,
+            usdt_ledger_entry_id,
+            btc_ledger_entry_id,
+            fee_ledger_entry_id,
         ] = events.next_ids();
-        let [gross, btc, fee] = self.ledger.fill(trade, fill_id, fee_id)?;
+        let [usdt_entry, btc_entry, fee_entry] = self.ledger.fill(trade, fill_id, fee_id)?;
         events.record_group(
             time,
             &self.id,
@@ -316,27 +316,33 @@ impl<'a> Portfolio<'a> {
                     side: trade.side,
                     price,
                     quantity_btc: trade.quantity_btc,
-                    gross_usdt: trade.gross_usdt,
+                    gross_notional_usdt: trade.gross_notional_usdt,
                     fee_id,
-                    gross_posting_id,
-                    btc_posting_id,
+                    usdt_ledger_entry_id,
+                    btc_ledger_entry_id,
                 },
                 EventKind::Fee {
                     fill_id,
-                    posting_id: fee_posting_id,
+                    ledger_entry_id: fee_ledger_entry_id,
                     amount: trade.fee_usdt,
-                    currency: Asset::Usdt,
+                    asset: Asset::Usdt,
                 },
-                EventKind::Posting { posting: gross },
-                EventKind::Posting { posting: btc },
-                EventKind::Posting { posting: fee },
+                EventKind::LedgerEntry {
+                    ledger_entry: usdt_entry,
+                },
+                EventKind::LedgerEntry {
+                    ledger_entry: btc_entry,
+                },
+                EventKind::LedgerEntry {
+                    ledger_entry: fee_entry,
+                },
             ],
         );
         Ok(Outcome::Filled {
             side: trade.side,
             price,
             quantity_btc: trade.quantity_btc,
-            gross_usdt: trade.gross_usdt,
+            gross_notional_usdt: trade.gross_notional_usdt,
             fee_usdt: trade.fee_usdt,
         })
     }
@@ -354,18 +360,21 @@ impl<'a> Portfolio<'a> {
         }
     }
 
-    fn into_result(self, final_close: Decimal) -> Result<PortfolioResult, ReplayError> {
-        let crate::Balances { cash_usdt, btc } = self.ledger.balances;
-        let btc_value_usdt = round_usdt(btc, final_close)
-            .ok_or(ReplayError::Arithmetic("valuing BTC at the final close"))?;
-        let equity_usdt = add_postings(cash_usdt, btc_value_usdt)
-            .ok_or(ReplayError::Arithmetic("calculating final equity"))?;
+    fn into_result(self, final_close: Decimal) -> Result<PortfolioResult, BacktestError> {
+        let crate::Positions {
+            position_usdt,
+            position_btc,
+        } = self.ledger.positions;
+        let btc_position_value_usdt = round_usdt(position_btc, final_close)
+            .ok_or(BacktestError::Arithmetic("valuing BTC at the final close"))?;
+        let equity_usdt = add_exact(position_usdt, btc_position_value_usdt)
+            .ok_or(BacktestError::Arithmetic("calculating final equity"))?;
         Ok(PortfolioResult {
             strategy_id: self.id.to_string(),
             summary: PortfolioSummary {
-                cash_usdt,
-                btc,
-                btc_value_usdt,
+                position_usdt,
+                position_btc,
+                btc_position_value_usdt,
                 equity_usdt,
                 total_deposited_usdt: self.ledger.total_deposited_usdt,
                 total_fees_usdt: self.ledger.total_fees_usdt,

@@ -1,36 +1,36 @@
-//! Exact decimal arithmetic at the posting precision of eight places.
+//! Exact decimal arithmetic at eight decimal places.
 
 use rust_decimal::Decimal;
 
-pub(crate) const POSTING_PLACES: u32 = 8;
+pub(crate) const DECIMAL_PLACES: u32 = 8;
 #[allow(
     clippy::disallowed_methods,
     reason = "evaluated at compile time, where overflow is a compile error"
 )]
-const UNITS_PER_WHOLE: i128 = 10_i128.pow(POSTING_PLACES);
+const UNITS_PER_WHOLE: i128 = 10_i128.pow(DECIMAL_PLACES);
 
-pub(crate) fn floor_btc_quantity(budget: Decimal, open: Decimal) -> Option<Decimal> {
-    let (units, _) = quotient_in_posting_units(budget, open)?;
-    from_units(units, POSTING_PLACES)
+pub(crate) fn floor_btc_quantity(requested_notional: Decimal, open: Decimal) -> Option<Decimal> {
+    let (units, _) = quotient_in_scaled_units(requested_notional, open)?;
+    from_units(units, DECIMAL_PLACES)
 }
 
-pub(crate) fn floor_drawdown(peak: Decimal, close: Decimal) -> Option<Decimal> {
-    // floor(1 - close / peak) at posting precision is one whole minus the
+pub(crate) fn floor_price_drawdown(peak: Decimal, close: Decimal) -> Option<Decimal> {
+    // floor(1 - close / peak) at eight decimal places is one whole minus the
     // close / peak ratio rounded up to the same precision.
-    let (units, has_remainder) = quotient_in_posting_units(close, peak)?;
+    let (units, has_remainder) = quotient_in_scaled_units(close, peak)?;
     let close_units = units.checked_add(i128::from(has_remainder))?;
-    from_units(UNITS_PER_WHOLE.checked_sub(close_units)?, POSTING_PLACES)
+    from_units(UNITS_PER_WHOLE.checked_sub(close_units)?, DECIMAL_PLACES)
 }
 
 // Divide the exact coefficients. Decimal division can round before we apply
-// the replay's rule, incorrectly moving a value across a tick boundary.
-fn quotient_in_posting_units(numerator: Decimal, denominator: Decimal) -> Option<(i128, bool)> {
+// the backtest's rule, incorrectly moving a value across a tick boundary.
+fn quotient_in_scaled_units(numerator: Decimal, denominator: Decimal) -> Option<(i128, bool)> {
     let dividend = numerator.mantissa();
     let divisor = denominator.mantissa();
     let mut units = dividend.checked_div(divisor)?;
     let mut remainder = dividend.checked_rem(divisor)?;
     let shift = i64::from(denominator.scale())
-        .checked_add(i64::from(POSTING_PLACES))?
+        .checked_add(i64::from(DECIMAL_PLACES))?
         .checked_sub(i64::from(numerator.scale()))?;
 
     if shift < 0 {
@@ -58,13 +58,13 @@ fn from_units(mut units: i128, mut places: u32) -> Option<Decimal> {
     Decimal::try_from_i128_with_scale(units, places).ok()
 }
 
-pub(crate) fn has_posting_precision(value: Decimal) -> bool {
-    posting_units(value).is_some()
+pub(crate) fn has_precision(value: Decimal) -> bool {
+    scaled_units(value).is_some()
 }
 
 /// Name `field` in the error if `value` needs more than eight places.
-pub(crate) fn check_posting_precision(field: &str, value: Decimal) -> Result<(), String> {
-    if has_posting_precision(value) {
+pub(crate) fn check_precision(field: &str, value: Decimal) -> Result<(), String> {
+    if has_precision(value) {
         Ok(())
     } else {
         Err(too_many_places(field))
@@ -72,20 +72,20 @@ pub(crate) fn check_posting_precision(field: &str, value: Decimal) -> Result<(),
 }
 
 pub(crate) fn too_many_places(field: &str) -> String {
-    format!("{field} must have at most {POSTING_PLACES} decimal places")
+    format!("{field} must have at most {DECIMAL_PLACES} decimal places")
 }
 
-pub(crate) fn add_postings(left: Decimal, right: Decimal) -> Option<Decimal> {
-    let units = posting_units(left)?.checked_add(posting_units(right)?)?;
-    from_units(units, POSTING_PLACES)
+pub(crate) fn add_exact(left: Decimal, right: Decimal) -> Option<Decimal> {
+    let units = scaled_units(left)?.checked_add(scaled_units(right)?)?;
+    from_units(units, DECIMAL_PLACES)
 }
 
-fn posting_units(value: Decimal) -> Option<i128> {
+fn scaled_units(value: Decimal) -> Option<i128> {
     let coefficient = value.mantissa();
-    if let Some(padding) = POSTING_PLACES.checked_sub(value.scale()) {
+    if let Some(padding) = DECIMAL_PLACES.checked_sub(value.scale()) {
         coefficient.checked_mul(10_i128.checked_pow(padding)?)
     } else {
-        let divisor = 10_i128.checked_pow(value.scale().checked_sub(POSTING_PLACES)?)?;
+        let divisor = 10_i128.checked_pow(value.scale().checked_sub(DECIMAL_PLACES)?)?;
         if coefficient.checked_rem(divisor)? != 0 {
             return None;
         }
@@ -97,7 +97,7 @@ fn posting_units(value: Decimal) -> Option<i128> {
 pub(crate) fn round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
     let mut product = DecimalProduct::new(left, right)?;
     let mut first_discarded = 0;
-    while product.scale > POSTING_PLACES {
+    while product.scale > DECIMAL_PLACES {
         first_discarded = product.drop_last_digit()?;
     }
     let units = product
@@ -161,7 +161,7 @@ impl DecimalProduct {
 /// Format a USDT amount or BTC quantity with exactly eight decimal places.
 /// Returns `None` if formatting at that precision would change the value.
 pub fn format_eight_places(value: Decimal) -> Option<String> {
-    let units = posting_units(value)?;
+    let units = scaled_units(value)?;
     let sign = if units < 0 { "-" } else { "" };
     let magnitude = units.unsigned_abs();
     let per_whole = UNITS_PER_WHOLE.unsigned_abs();

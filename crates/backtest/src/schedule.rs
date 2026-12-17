@@ -7,19 +7,19 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ReplayError,
-    arithmetic::check_posting_precision,
+    BacktestError,
+    arithmetic::check_precision,
     input::{Record, has_rfc3339_year, object, read_decimal, read_timestamp},
     market::serialize_timestamp,
 };
 
-const SCHEMA: &str = "quant-trellis.deposits.v1";
-const CURRENCY: &str = "USDT";
+const SCHEMA: &str = "quant-trellis.deposits.v2";
+const DEPOSIT_ASSET: &str = "USDT";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DepositFile {
     pub schema: String,
-    pub currency: String,
+    pub asset: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub deposits: Vec<Deposit>,
@@ -31,7 +31,7 @@ impl<'de> Deserialize<'de> for DepositFile {
         #[serde(deny_unknown_fields)]
         struct Fields {
             schema: String,
-            currency: String,
+            asset: String,
             label: Option<String>,
             deposits: Vec<Deposit>,
         }
@@ -39,7 +39,7 @@ impl<'de> Deserialize<'de> for DepositFile {
         let fields: Fields = object(source)?;
         Ok(Self {
             schema: fields.schema,
-            currency: fields.currency,
+            asset: fields.asset,
             label: fields.label,
             deposits: fields.deposits,
         })
@@ -77,24 +77,24 @@ impl TryFrom<Record<DepositInput>> for Deposit {
 }
 
 impl DepositFile {
-    pub fn validate(&self, final_close: Timestamp) -> Result<(), ReplayError> {
+    pub fn validate(&self, final_close: Timestamp) -> Result<(), BacktestError> {
         if self.schema != SCHEMA {
-            return Err(ReplayError::InvalidDeposits(format!(
+            return Err(BacktestError::InvalidDeposits(format!(
                 "expected deposit schema {SCHEMA}, got {:?}",
                 self.schema
             )));
         }
-        if self.currency != CURRENCY {
-            return Err(ReplayError::InvalidDeposits(format!(
-                "expected deposit currency {CURRENCY}, got {:?}",
-                self.currency
+        if self.asset != DEPOSIT_ASSET {
+            return Err(BacktestError::InvalidDeposits(format!(
+                "expected deposit asset {DEPOSIT_ASSET}, got {:?}",
+                self.asset
             )));
         }
 
         let mut ids = BTreeSet::new();
         for (index, deposit) in self.deposits.iter().enumerate() {
             let error = |message: &str| {
-                ReplayError::InvalidDeposits(format!(
+                BacktestError::InvalidDeposits(format!(
                     "deposit row {} ({:?}): {message}",
                     index.saturating_add(1),
                     deposit.id
@@ -106,7 +106,7 @@ impl DepositFile {
             if deposit.amount <= Decimal::ZERO {
                 return Err(error("amount must be positive"));
             }
-            check_posting_precision("amount", deposit.amount).map_err(|message| error(&message))?;
+            check_precision("amount", deposit.amount).map_err(|message| error(&message))?;
             if !ids.insert(&deposit.id) {
                 return Err(error("duplicate deposit id"));
             }

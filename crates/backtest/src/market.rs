@@ -5,19 +5,19 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
-    ReplayError,
-    arithmetic::check_posting_precision,
+    BacktestError,
+    arithmetic::check_precision,
     input::{Record, has_rfc3339_year, object, read_decimal, read_timestamp},
     sha256,
 };
 
-const SCHEMA: &str = "quant-trellis.candles.v1";
-const INSTRUMENT: &str = "BTC/USDT";
+const SCHEMA: &str = "quant-trellis.candles.v2";
+const TRADING_PAIR: &str = "BTC/USDT";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CandleFile {
     pub schema: String,
-    pub instrument: String,
+    pub trading_pair: String,
     pub interval: String,
     pub source: CandleSource,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,7 +40,7 @@ impl<'de> Deserialize<'de> for CandleFile {
         #[serde(deny_unknown_fields)]
         struct Fields {
             schema: String,
-            instrument: String,
+            trading_pair: String,
             interval: String,
             source: CandleSource,
             label: Option<String>,
@@ -51,7 +51,7 @@ impl<'de> Deserialize<'de> for CandleFile {
         let fields: Fields = object(source)?;
         Ok(Self {
             schema: fields.schema,
-            instrument: fields.instrument,
+            trading_pair: fields.trading_pair,
             interval: fields.interval,
             source: fields.source,
             label: fields.label,
@@ -146,32 +146,32 @@ fn read_candles<'de, D: Deserializer<'de>>(source: D) -> Result<Vec<Candle>, D::
 }
 
 impl CandleFile {
-    pub fn validate(&self) -> Result<&Candle, ReplayError> {
+    pub fn validate(&self) -> Result<&Candle, BacktestError> {
         if self.schema != SCHEMA {
-            return Err(ReplayError::InvalidCandles(format!(
+            return Err(BacktestError::InvalidCandles(format!(
                 "expected candle schema {SCHEMA}, got {:?}",
                 self.schema
             )));
         }
-        if self.instrument != INSTRUMENT {
-            return Err(ReplayError::InvalidCandles(format!(
-                "expected instrument {INSTRUMENT}, got {:?}",
-                self.instrument
+        if self.trading_pair != TRADING_PAIR {
+            return Err(BacktestError::InvalidCandles(format!(
+                "expected trading_pair {TRADING_PAIR}, got {:?}",
+                self.trading_pair
             )));
         }
         self.source
             .validate()
-            .map_err(ReplayError::InvalidCandles)?;
-        let interval = interval_seconds(&self.interval).map_err(ReplayError::InvalidCandles)?;
+            .map_err(BacktestError::InvalidCandles)?;
+        let interval = interval_seconds(&self.interval).map_err(BacktestError::InvalidCandles)?;
         let last = self
             .candles
             .last()
-            .ok_or_else(|| ReplayError::InvalidCandles("candle list is empty".into()))?;
+            .ok_or_else(|| BacktestError::InvalidCandles("candle list is empty".into()))?;
 
         let mut previous_close = None;
         for (index, candle) in self.candles.iter().enumerate() {
             let error = |message: &str| {
-                ReplayError::InvalidCandles(format!(
+                BacktestError::InvalidCandles(format!(
                     "{}: {message}",
                     candle_subject(index, candle.label.as_deref())
                 ))
@@ -232,7 +232,7 @@ impl Candle {
             ("low", self.low),
             ("close", self.close),
         ] {
-            check_posting_precision(field, price)?;
+            check_precision(field, price)?;
             if price <= Decimal::ZERO {
                 return Err(format!("{field} must be positive"));
             }
@@ -243,7 +243,7 @@ impl Candle {
         if self.low > self.open.min(self.close) {
             return Err("low must be at or below open and close".into());
         }
-        check_posting_precision("volume", self.volume)?;
+        check_precision("volume", self.volume)?;
         if self.volume < Decimal::ZERO {
             return Err("volume must be nonnegative".into());
         }
@@ -312,7 +312,7 @@ pub fn import_binance(bytes: &[u8], interval: &str, unit: &str) -> Result<Candle
         .collect::<Result<Vec<_>, _>>()?;
     let market = CandleFile {
         schema: SCHEMA.into(),
-        instrument: INSTRUMENT.into(),
+        trading_pair: TRADING_PAIR.into(),
         interval: interval.into(),
         source: CandleSource {
             kind: "binance_spot_csv".into(),

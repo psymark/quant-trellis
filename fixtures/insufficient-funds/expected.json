@@ -1,18 +1,18 @@
 {
-  "schema": "quant-trellis.replay.v2",
-  "instrument": "BTC/USDT",
+  "schema": "quant-trellis.backtest.v3",
+  "trading_pair": "BTC/USDT",
   "settings": {
     "fee_rate": "0.01",
-    "buy_budget_usdt": "100",
+    "requested_notional_usdt": "100",
     "scheduled_every": 7,
-    "drawdown_threshold": "0.10"
+    "price_drawdown_threshold": "0.10"
   },
   "engine": {
     "executable_sha256": "<executable_sha256>",
     "version": "0.1.0"
   },
-  "candles_sha256": "43892e8e8ad48dca827044006447ad5df45e25ccec82d138e85ebc98b90f9d46",
-  "deposits_sha256": "4db4e0498eb686ff8529bb31b06b5c60b4b4d5a225bc2e8b1aecd3d058238d6c",
+  "candles_sha256": "b1d7c76d4b0af994a820fff0c922a3615469ec3c410c5ed4291432d30a1c6cbd",
+  "deposits_sha256": "33f5c56a9b01584f8a93c3633d63b689b858577f4ddb094f60204b38cf38988f",
   "strategies": [
     {
       "id": "scheduled",
@@ -31,17 +31,17 @@
       "kind": "deposit",
       "deposit_id": "c1",
       "amount": "100.00000000",
-      "posting_id": 2
+      "ledger_entry_id": 2
     },
     {
       "id": 2,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "100.00000000",
       "cause_id": 1,
-      "balance_after": "100.00000000"
+      "position_after": "100.00000000"
     },
     {
       "id": 3,
@@ -50,17 +50,17 @@
       "kind": "deposit",
       "deposit_id": "c1",
       "amount": "100.00000000",
-      "posting_id": 4
+      "ledger_entry_id": 4
     },
     {
       "id": 4,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "100.00000000",
       "cause_id": 3,
-      "balance_after": "100.00000000"
+      "position_after": "100.00000000"
     },
     {
       "id": 5,
@@ -90,7 +90,7 @@
       "kind": "decision",
       "candle_close_id": 6,
       "action": "buy",
-      "notional_usdt": "100",
+      "requested_notional_usdt": "100",
       "reason": "Scheduled entry"
     },
     {
@@ -100,7 +100,7 @@
       "kind": "decision",
       "candle_close_id": 6,
       "action": "hold",
-      "reason": "Close is above the drawdown trigger"
+      "reason": "Close is above the price drawdown trigger"
     },
     {
       "id": 9,
@@ -118,10 +118,10 @@
       "decision_id": 7,
       "candle_open_id": 9,
       "side": "buy",
-      "reason": "insufficient_cash",
+      "reason": "insufficient_usdt",
       "price": "10000",
       "quantity_btc": "0.01000000",
-      "gross_usdt": "100.00000000",
+      "gross_notional_usdt": "100.00000000",
       "fee_usdt": "1.00000000",
       "asset": "USDT",
       "required": "101.00000000",
@@ -156,8 +156,8 @@
       "kind": "decision",
       "candle_close_id": 11,
       "action": "buy",
-      "notional_usdt": "100",
-      "reason": "Close reached the drawdown trigger"
+      "requested_notional_usdt": "100",
+      "reason": "Close reached the price drawdown trigger"
     },
     {
       "id": 14,
@@ -175,10 +175,10 @@
       "decision_id": 13,
       "candle_open_id": 14,
       "side": "buy",
-      "reason": "insufficient_cash",
+      "reason": "insufficient_usdt",
       "price": "9200",
       "quantity_btc": "0.01086956",
-      "gross_usdt": "99.99995200",
+      "gross_notional_usdt": "99.99995200",
       "fee_usdt": "0.99999952",
       "asset": "USDT",
       "required": "100.99995152",
@@ -213,16 +213,16 @@
       "kind": "decision",
       "candle_close_id": 16,
       "action": "hold",
-      "reason": "Close is above the drawdown trigger"
+      "reason": "Close is above the price drawdown trigger"
     }
   ],
   "portfolios": [
     {
       "strategy_id": "scheduled",
       "summary": {
-        "cash_usdt": "100.00000000",
-        "btc": "0.00000000",
-        "btc_value_usdt": "0.00000000",
+        "position_usdt": "100.00000000",
+        "position_btc": "0.00000000",
+        "btc_position_value_usdt": "0.00000000",
         "equity_usdt": "100.00000000",
         "total_deposited_usdt": "100.00000000",
         "total_fees_usdt": "0.00000000"
@@ -231,9 +231,9 @@
     {
       "strategy_id": "drawdown",
       "summary": {
-        "cash_usdt": "100.00000000",
-        "btc": "0.00000000",
-        "btc_value_usdt": "0.00000000",
+        "position_usdt": "100.00000000",
+        "position_btc": "0.00000000",
+        "btc_position_value_usdt": "0.00000000",
         "equity_usdt": "100.00000000",
         "total_deposited_usdt": "100.00000000",
         "total_fees_usdt": "0.00000000"

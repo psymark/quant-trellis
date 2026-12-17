@@ -1,18 +1,18 @@
 {
-  "schema": "quant-trellis.replay.v2",
-  "instrument": "BTC/USDT",
+  "schema": "quant-trellis.backtest.v3",
+  "trading_pair": "BTC/USDT",
   "settings": {
     "fee_rate": "0.01",
-    "buy_budget_usdt": "100",
+    "requested_notional_usdt": "100",
     "scheduled_every": 7,
-    "drawdown_threshold": "0.10"
+    "price_drawdown_threshold": "0.10"
   },
   "engine": {
     "executable_sha256": "<executable_sha256>",
     "version": "0.1.0"
   },
-  "candles_sha256": "43892e8e8ad48dca827044006447ad5df45e25ccec82d138e85ebc98b90f9d46",
-  "deposits_sha256": "a897f846cc4b6549233c758e20ec19d734c23e243dbdcd6d12aec1728c1b27d4",
+  "candles_sha256": "b1d7c76d4b0af994a820fff0c922a3615469ec3c410c5ed4291432d30a1c6cbd",
+  "deposits_sha256": "d2a73abbf3e1d7abc65a3226c4778cba4b0589dfc2f7bf6a0d851f7497e2c964",
   "strategies": [
     {
       "id": "scheduled",
@@ -31,17 +31,17 @@
       "kind": "deposit",
       "deposit_id": "c1",
       "amount": "110.00000000",
-      "posting_id": 2
+      "ledger_entry_id": 2
     },
     {
       "id": 2,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "scheduled",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "110.00000000",
       "cause_id": 1,
-      "balance_after": "110.00000000"
+      "position_after": "110.00000000"
     },
     {
       "id": 3,
@@ -50,17 +50,17 @@
       "kind": "deposit",
       "deposit_id": "c1",
       "amount": "110.00000000",
-      "posting_id": 4
+      "ledger_entry_id": 4
     },
     {
       "id": 4,
       "time": "2026-01-01T00:00:00Z",
       "portfolio": "drawdown",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "110.00000000",
       "cause_id": 3,
-      "balance_after": "110.00000000"
+      "position_after": "110.00000000"
     },
     {
       "id": 5,
@@ -90,7 +90,7 @@
       "kind": "decision",
       "candle_close_id": 6,
       "action": "buy",
-      "notional_usdt": "100",
+      "requested_notional_usdt": "100",
       "reason": "Scheduled entry"
     },
     {
@@ -100,7 +100,7 @@
       "kind": "decision",
       "candle_close_id": 6,
       "action": "hold",
-      "reason": "Close is above the drawdown trigger"
+      "reason": "Close is above the price drawdown trigger"
     },
     {
       "id": 9,
@@ -120,10 +120,10 @@
       "side": "buy",
       "price": "10000",
       "quantity_btc": "0.01000000",
-      "gross_usdt": "100.00000000",
+      "gross_notional_usdt": "100.00000000",
       "fee_id": 11,
-      "gross_posting_id": 12,
-      "btc_posting_id": 13
+      "usdt_ledger_entry_id": 12,
+      "btc_ledger_entry_id": 13
     },
     {
       "id": 11,
@@ -131,39 +131,39 @@
       "portfolio": "scheduled",
       "kind": "fee",
       "fill_id": 10,
-      "posting_id": 14,
+      "ledger_entry_id": 14,
       "amount": "1.00000000",
-      "currency": "USDT"
+      "asset": "USDT"
     },
     {
       "id": 12,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "-100.00000000",
       "cause_id": 10,
-      "balance_after": "10.00000000"
+      "position_after": "10.00000000"
     },
     {
       "id": 13,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "BTC",
       "amount": "0.01000000",
       "cause_id": 10,
-      "balance_after": "0.01000000"
+      "position_after": "0.01000000"
     },
     {
       "id": 14,
       "time": "2026-01-02T00:00:00Z",
       "portfolio": "scheduled",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "-1.00000000",
       "cause_id": 11,
-      "balance_after": "9.00000000"
+      "position_after": "9.00000000"
     },
     {
       "id": 15,
@@ -194,8 +194,8 @@
       "kind": "decision",
       "candle_close_id": 15,
       "action": "buy",
-      "notional_usdt": "100",
-      "reason": "Close reached the drawdown trigger"
+      "requested_notional_usdt": "100",
+      "reason": "Close reached the price drawdown trigger"
     },
     {
       "id": 18,
@@ -215,10 +215,10 @@
       "side": "buy",
       "price": "9200",
       "quantity_btc": "0.01086956",
-      "gross_usdt": "99.99995200",
+      "gross_notional_usdt": "99.99995200",
       "fee_id": 20,
-      "gross_posting_id": 21,
-      "btc_posting_id": 22
+      "usdt_ledger_entry_id": 21,
+      "btc_ledger_entry_id": 22
     },
     {
       "id": 20,
@@ -226,39 +226,39 @@
       "portfolio": "drawdown",
       "kind": "fee",
       "fill_id": 19,
-      "posting_id": 23,
+      "ledger_entry_id": 23,
       "amount": "0.99999952",
-      "currency": "USDT"
+      "asset": "USDT"
     },
     {
       "id": 21,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "-99.99995200",
       "cause_id": 19,
-      "balance_after": "10.00004800"
+      "position_after": "10.00004800"
     },
     {
       "id": 22,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "BTC",
       "amount": "0.01086956",
       "cause_id": 19,
-      "balance_after": "0.01086956"
+      "position_after": "0.01086956"
     },
     {
       "id": 23,
       "time": "2026-01-03T00:00:00Z",
       "portfolio": "drawdown",
-      "kind": "posting",
+      "kind": "ledger_entry",
       "asset": "USDT",
       "amount": "-0.99999952",
       "cause_id": 20,
-      "balance_after": "9.00004848"
+      "position_after": "9.00004848"
     },
     {
       "id": 24,
@@ -289,16 +289,16 @@
       "kind": "decision",
       "candle_close_id": 24,
       "action": "hold",
-      "reason": "Close is above the drawdown trigger"
+      "reason": "Close is above the price drawdown trigger"
     }
   ],
   "portfolios": [
     {
       "strategy_id": "scheduled",
       "summary": {
-        "cash_usdt": "9.00000000",
-        "btc": "0.01000000",
-        "btc_value_usdt": "120.00000000",
+        "position_usdt": "9.00000000",
+        "position_btc": "0.01000000",
+        "btc_position_value_usdt": "120.00000000",
         "equity_usdt": "129.00000000",
         "total_deposited_usdt": "110.00000000",
         "total_fees_usdt": "1.00000000"
@@ -307,9 +307,9 @@
     {
       "strategy_id": "drawdown",
       "summary": {
-        "cash_usdt": "9.00004848",
-        "btc": "0.01086956",
-        "btc_value_usdt": "130.43472000",
+        "position_usdt": "9.00004848",
+        "position_btc": "0.01086956",
+        "btc_position_value_usdt": "130.43472000",
         "equity_usdt": "139.43476848",
         "total_deposited_usdt": "110.00000000",
         "total_fees_usdt": "0.99999952"

@@ -641,20 +641,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "trellis-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "rust_decimal",
- "semver",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "trellis-replay",
-]
-
-[[package]]
-name = "trellis-replay"
+name = "trellis-backtest"
 version = "0.1.0"
 dependencies = [
  "jiff",
@@ -664,6 +651,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "trellis-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rust_decimal",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "trellis-backtest",
 ]
 
 [[package]]

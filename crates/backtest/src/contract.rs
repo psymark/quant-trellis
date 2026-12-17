@@ -5,9 +5,9 @@ use crate::{Candle, RejectionReason, input::Record};
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Builtins {
-    pub buy_budget_usdt: Decimal,
+    pub requested_notional_usdt: Decimal,
     pub scheduled_every: usize,
-    pub drawdown_threshold: Decimal,
+    pub price_drawdown_threshold: Decimal,
 }
 
 #[derive(Debug, Serialize)]
@@ -15,15 +15,15 @@ pub struct Context<'a> {
     pub candle_index: usize,
     #[serde(serialize_with = "crate::market::serialize_context_candle")]
     pub candle: &'a Candle,
-    pub portfolio: Balances,
+    pub portfolio: Positions,
     pub fee_rate: Decimal,
     pub previous_order: Option<&'a Outcome>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
-pub struct Balances {
-    pub cash_usdt: Decimal,
-    pub btc: Decimal,
+pub struct Positions {
+    pub position_usdt: Decimal,
+    pub position_btc: Decimal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub enum Outcome {
         side: Side,
         price: Decimal,
         quantity_btc: Decimal,
-        gross_usdt: Decimal,
+        gross_notional_usdt: Decimal,
         fee_usdt: Decimal,
     },
     Rejected {
@@ -72,7 +72,7 @@ pub enum Outcome {
 )]
 pub enum Decision {
     Buy {
-        notional_usdt: String,
+        requested_notional_usdt: String,
         reason: String,
     },
     Sell {
@@ -92,7 +92,7 @@ struct DecisionInput {
     action: String,
     reason: String,
     #[serde(default, deserialize_with = "size")]
-    notional_usdt: Option<String>,
+    requested_notional_usdt: Option<String>,
     #[serde(default, deserialize_with = "size")]
     quantity_btc: Option<String>,
 }
@@ -108,11 +108,11 @@ impl TryFrom<Record<DecisionInput>> for Decision {
         let reason = input.reason;
         match (
             input.action.as_str(),
-            input.notional_usdt,
+            input.requested_notional_usdt,
             input.quantity_btc,
         ) {
-            ("buy", Some(notional_usdt), None) => Ok(Self::Buy {
-                notional_usdt,
+            ("buy", Some(requested_notional_usdt), None) => Ok(Self::Buy {
+                requested_notional_usdt,
                 reason,
             }),
             ("sell", None, Some(quantity_btc)) => Ok(Self::Sell {
@@ -121,7 +121,7 @@ impl TryFrom<Record<DecisionInput>> for Decision {
             }),
             ("hold", None, None) => Ok(Self::Hold { reason }),
             _ => Err(
-                "expected buy with notional_usdt, sell with quantity_btc, or hold without a size",
+                "expected buy with requested_notional_usdt, sell with quantity_btc, or hold without a size",
             ),
         }
     }

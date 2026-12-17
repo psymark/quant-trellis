@@ -1,23 +1,23 @@
-//! Deterministic long-only spot replay. Strategies only see completed candles.
+//! Deterministic long-only spot backtest. Strategies only see completed candles.
 mod arithmetic;
+mod backtest;
 mod contract;
 mod execution;
 mod input;
 mod ledger;
 mod market;
-mod replay;
 mod result;
 mod schedule;
 mod strategy;
 
 pub use arithmetic::format_eight_places;
+pub use backtest::{BacktestError, BacktestInputs, backtest};
 pub use contract::*;
 pub use input::read_decimal;
 pub use market::{Candle, CandleFile, CandleSource, import_binance};
-pub use replay::{ReplayError, ReplayInputs, replay};
 pub use result::{
-    Asset, Event, EventId, EventKind, PortfolioResult, PortfolioSummary, Posting, RejectionReason,
-    ReplayResult,
+    Asset, BacktestResult, Event, EventId, EventKind, LedgerEntry, PortfolioResult,
+    PortfolioSummary, RejectionReason,
 };
 pub use schedule::{Deposit, DepositFile};
 pub use strategy::{BUILTIN_STRATEGIES, BuiltinIdentity};

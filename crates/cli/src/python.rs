@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use trellis_replay::{Context, Decision, Strategy, sha256};
+use trellis_backtest::{Context, Decision, Strategy, sha256};
 
 const PROTOCOL_VERSION: u8 = 1;
 const MAX_MESSAGE_BYTES: usize = 1_048_576;
@@ -40,8 +40,8 @@ impl Worker {
         else {
             return Err("expected Python worker startup metadata".into());
         };
-        if strategy.api_version != 1 {
-            return Err("unsupported TRELLIS_API_VERSION, expected 1".into());
+        if strategy.api_version != 2 {
+            return Err("unsupported TRELLIS_API_VERSION, expected 2".into());
         }
         if strategy.id.is_empty() {
             return Err("STRATEGY_ID must be a nonempty string".into());
@@ -241,7 +241,7 @@ impl Connection {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "a subprocess deadline never enters replay data or financial logic"
+        reason = "a subprocess deadline never enters backtest data or financial logic"
     )]
     fn wait_for_exit(&mut self) -> Result<(), String> {
         let start = Instant::now();

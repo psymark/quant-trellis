@@ -1,4 +1,4 @@
-//! Check the posting arithmetic against exact big-integer references.
+//! Check the fixed-point arithmetic against exact big-integer references.
 //!
 //! The table tests pin the walkthrough values and the cases each helper
 //! exists for. The randomized tests compare each helper with a reference over
@@ -16,8 +16,8 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 
 use super::{
-    DecimalProduct, POSTING_PLACES, add_postings, floor_btc_quantity, floor_drawdown,
-    format_eight_places, has_posting_precision, round_usdt,
+    DECIMAL_PLACES, DecimalProduct, add_exact, floor_btc_quantity, floor_price_drawdown,
+    format_eight_places, has_precision, round_usdt,
 };
 
 const CASES: usize = 20_000;
@@ -45,27 +45,36 @@ fn sizing_floors_to_eight_btc_places() {
 }
 
 #[test]
-fn drawdown_floors_the_fraction_lost_from_the_peak() {
+fn price_drawdown_floors_the_fraction_lost_from_the_peak() {
     assert_eq!(
-        floor_drawdown(dec!(10000), dec!(10000)),
+        floor_price_drawdown(dec!(10000), dec!(10000)),
         Some(Decimal::ZERO)
     );
     // Walkthrough trigger, and the same 10% from a peak that is not round.
-    assert_eq!(floor_drawdown(dec!(10000), dec!(9000)), Some(dec!(0.1)));
-    assert_eq!(floor_drawdown(dec!(10001), dec!(9000.9)), Some(dec!(0.1)));
+    assert_eq!(
+        floor_price_drawdown(dec!(10000), dec!(9000)),
+        Some(dec!(0.1))
+    );
+    assert_eq!(
+        floor_price_drawdown(dec!(10001), dec!(9000.9)),
+        Some(dec!(0.1))
+    );
     // One satoshi above the trigger stays below the threshold.
     assert_eq!(
-        floor_drawdown(dec!(10000), dec!(9000.00000001)),
+        floor_price_drawdown(dec!(10000), dec!(9000.00000001)),
         Some(dec!(0.09999999))
     );
     // 1 - 2/3 = 0.333..., which floors to 0.33333333.
-    assert_eq!(floor_drawdown(dec!(3), dec!(2)), Some(dec!(0.33333333)));
-    assert_eq!(floor_drawdown(Decimal::ZERO, dec!(1)), None);
+    assert_eq!(
+        floor_price_drawdown(dec!(3), dec!(2)),
+        Some(dec!(0.33333333))
+    );
+    assert_eq!(floor_price_drawdown(Decimal::ZERO, dec!(1)), None);
 }
 
 #[test]
 fn usdt_rounding_is_half_up_at_eight_places() {
-    // Walkthrough drawdown fill: cost, then the 1% fee on the rounded cost.
+    // The drawdown strategy pays a 1% fee on the rounded gross notional.
     assert_eq!(
         round_usdt(dec!(0.01086956), dec!(9200)),
         Some(dec!(99.999952))
@@ -89,20 +98,17 @@ fn usdt_rounding_is_half_up_at_eight_places() {
 }
 
 #[test]
-fn postings_add_only_values_with_eight_places() {
-    assert_eq!(add_postings(dec!(110), dec!(-100)), Some(dec!(10)));
-    assert_eq!(add_postings(dec!(-0.5), dec!(0.25)), Some(dec!(-0.25)));
-    assert_eq!(add_postings(dec!(1), Decimal::new(1, 9)), None);
-    assert_eq!(
-        add_postings(Decimal::MAX, Decimal::ZERO),
-        Some(Decimal::MAX)
-    );
-    assert_eq!(add_postings(Decimal::MAX, Decimal::ONE), None);
+fn addition_requires_exactly_representable_amounts() {
+    assert_eq!(add_exact(dec!(110), dec!(-100)), Some(dec!(10)));
+    assert_eq!(add_exact(dec!(-0.5), dec!(0.25)), Some(dec!(-0.25)));
+    assert_eq!(add_exact(dec!(1), Decimal::new(1, 9)), None);
+    assert_eq!(add_exact(Decimal::MAX, Decimal::ZERO), Some(Decimal::MAX));
+    assert_eq!(add_exact(Decimal::MAX, Decimal::ONE), None);
 
-    assert!(has_posting_precision(Decimal::new(1, 8)));
-    assert!(has_posting_precision(Decimal::new(10, 9)));
-    assert!(!has_posting_precision(Decimal::new(1, 9)));
-    assert!(has_posting_precision(Decimal::MAX));
+    assert!(has_precision(Decimal::new(1, 8)));
+    assert!(has_precision(Decimal::new(10, 9)));
+    assert!(!has_precision(Decimal::new(1, 9)));
+    assert!(has_precision(Decimal::MAX));
 }
 
 #[test]
@@ -173,22 +179,22 @@ fn round_usdt_matches_the_reference() {
 fn floor_btc_quantity_matches_the_reference() {
     let mut values = Values::new(4);
     for _ in 0..CASES {
-        let (budget, open) = (values.decimal(28), values.decimal(28));
+        let (requested_notional, open) = (values.decimal(28), values.decimal(28));
         let expected = if open.is_zero() {
             None
         } else {
-            fit(floor_ratio(budget, open).0, POSTING_PLACES)
+            fit(floor_ratio(requested_notional, open).0, DECIMAL_PLACES)
         };
         assert_eq!(
-            floor_btc_quantity(budget, open),
+            floor_btc_quantity(requested_notional, open),
             expected,
-            "floor_btc_quantity({budget}, {open})"
+            "floor_btc_quantity({requested_notional}, {open})"
         );
     }
 }
 
 #[test]
-fn floor_drawdown_matches_the_reference() {
+fn floor_price_drawdown_matches_the_reference() {
     let mut values = Values::new(5);
     for _ in 0..CASES {
         let (peak, close) = (values.decimal(28), values.decimal(28));
@@ -198,36 +204,36 @@ fn floor_drawdown_matches_the_reference() {
             // 1 - ceil(close / peak) at eight places.
             let (floor, inexact) = floor_ratio(close, peak);
             fit(
-                ten(POSTING_PLACES) - floor - u8::from(inexact),
-                POSTING_PLACES,
+                ten(DECIMAL_PLACES) - floor - u8::from(inexact),
+                DECIMAL_PLACES,
             )
         };
         assert_eq!(
-            floor_drawdown(peak, close),
+            floor_price_drawdown(peak, close),
             expected,
-            "floor_drawdown({peak}, {close})"
+            "floor_price_drawdown({peak}, {close})"
         );
     }
 }
 
 #[test]
-fn posting_helpers_match_the_reference() {
+fn fixed_point_helpers_match_the_reference() {
     let mut values = Values::new(6);
     for _ in 0..CASES {
         let (left, right) = (values.signed(12), values.signed(12));
-        let expected = posting_units(left)
-            .zip(posting_units(right))
-            .and_then(|(left, right)| fit(left + right, POSTING_PLACES));
+        let expected = scaled_units(left)
+            .zip(scaled_units(right))
+            .and_then(|(left, right)| fit(left + right, DECIMAL_PLACES));
         assert_eq!(
-            add_postings(left, right),
+            add_exact(left, right),
             expected,
-            "add_postings({left}, {right})"
+            "add_exact({left}, {right})"
         );
 
         assert_eq!(
-            has_posting_precision(left),
-            posting_units(left).is_some(),
-            "has_posting_precision({left})"
+            has_precision(left),
+            scaled_units(left).is_some(),
+            "has_precision({left})"
         );
         assert_eq!(
             format_eight_places(left),
@@ -252,7 +258,7 @@ fn reference_format(value: Decimal) -> Option<String> {
 fn reference_round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
     let product = mantissa(left) * mantissa(right);
     let scale = left.scale() + right.scale();
-    let Some(extra) = scale.checked_sub(POSTING_PLACES) else {
+    let Some(extra) = scale.checked_sub(DECIMAL_PLACES) else {
         return fit(product, scale);
     };
     let unit = ten(extra);
@@ -261,23 +267,23 @@ fn reference_round_usdt(left: Decimal, right: Decimal) -> Option<Decimal> {
     if remainder * 2 >= unit {
         units += 1;
     }
-    fit(units, POSTING_PLACES)
+    fit(units, DECIMAL_PLACES)
 }
 
 /// floor(numerator / denominator) at eight places, as a count of
 /// 10^-8 units, and whether that floor discarded a remainder.
 fn floor_ratio(numerator: Decimal, denominator: Decimal) -> (BigInt, bool) {
-    let scaled = mantissa(numerator) * ten(denominator.scale() + POSTING_PLACES);
+    let scaled = mantissa(numerator) * ten(denominator.scale() + DECIMAL_PLACES);
     let divisor = mantissa(denominator) * ten(numerator.scale());
     let inexact = &scaled % &divisor != BigInt::ZERO;
     (scaled / divisor, inexact)
 }
 
 /// The value as a count of 10^-8 units, if it has at most eight places.
-fn posting_units(value: Decimal) -> Option<BigInt> {
+fn scaled_units(value: Decimal) -> Option<BigInt> {
     let units = mantissa(value);
-    match value.scale().checked_sub(POSTING_PLACES) {
-        None => Some(units * ten(POSTING_PLACES - value.scale())),
+    match value.scale().checked_sub(DECIMAL_PLACES) {
+        None => Some(units * ten(DECIMAL_PLACES - value.scale())),
         Some(extra) => {
             let unit = ten(extra);
             (&units % &unit == BigInt::ZERO).then(|| units / unit)

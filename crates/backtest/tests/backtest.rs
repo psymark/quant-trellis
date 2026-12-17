@@ -10,13 +10,14 @@ use std::collections::VecDeque;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde_json::{Value, json};
-use trellis_replay::{
-    Builtins, CandleFile, Context, Decision, DepositFile, ReplayError, Strategies, Strategy, replay,
+use trellis_backtest::{
+    BacktestError, Builtins, CandleFile, Context, Decision, DepositFile, Strategies, Strategy,
+    backtest,
 };
 
 fn fixture() -> (CandleFile, DepositFile) {
-    let market = include_str!("../../../fixtures/programmable-replay/candles.json");
-    let schedule = include_str!("../../../fixtures/programmable-replay/deposits.json");
+    let market = include_str!("../../../fixtures/programmable-backtest/candles.json");
+    let schedule = include_str!("../../../fixtures/programmable-backtest/deposits.json");
     (
         serde_json::from_str(market).unwrap(),
         serde_json::from_str(schedule).unwrap(),
@@ -25,7 +26,7 @@ fn fixture() -> (CandleFile, DepositFile) {
 
 fn buy(value: &str) -> Decision {
     Decision::Buy {
-        notional_usdt: value.into(),
+        requested_notional_usdt: value.into(),
         reason: "Enter".into(),
     }
 }
@@ -67,7 +68,7 @@ fn scripted<const N: usize>(
         decisions: decisions.into(),
         ..Script::default()
     };
-    let result = replay(
+    let result = backtest(
         market,
         schedule,
         fee_rate,
@@ -101,18 +102,18 @@ fn number(value: &Value) -> Decimal {
     value.as_str().unwrap().parse().unwrap()
 }
 
-fn verify_posting(result: &Value, event: &Value, link: &str, asset: &str, amount: &str) {
-    let posting = linked(result, event, link);
-    assert_eq!(posting["kind"], "posting");
-    assert_eq!(posting["cause_id"], event["id"]);
-    assert_eq!(posting["asset"], asset);
-    assert_eq!(posting["amount"], amount);
-    assert_eq!(posting["portfolio"], event["portfolio"]);
-    assert_eq!(posting["time"], event["time"]);
+fn verify_ledger_entry(result: &Value, event: &Value, link: &str, asset: &str, amount: &str) {
+    let ledger_entry = linked(result, event, link);
+    assert_eq!(ledger_entry["kind"], "ledger_entry");
+    assert_eq!(ledger_entry["cause_id"], event["id"]);
+    assert_eq!(ledger_entry["asset"], asset);
+    assert_eq!(ledger_entry["amount"], amount);
+    assert_eq!(ledger_entry["portfolio"], event["portfolio"]);
+    assert_eq!(ledger_entry["time"], event["time"]);
 }
 
 #[test]
-fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
+fn worked_strategy_reconciles_fills_and_ledger_entries_to_the_final_summary() {
     let (market, schedule) = fixture();
     let (result, contexts) = scripted(
         &market,
@@ -139,7 +140,13 @@ fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
     let deposits = events(&result, "deposit");
     assert_eq!(deposits.len(), 1);
     assert_eq!(deposits[0]["deposit_id"], "d1");
-    verify_posting(&result, deposits[0], "posting_id", "USDT", "250.00000000");
+    verify_ledger_entry(
+        &result,
+        deposits[0],
+        "ledger_entry_id",
+        "USDT",
+        "250.00000000",
+    );
 
     let decisions = events(&result, "decision");
     assert_eq!(
@@ -155,34 +162,34 @@ fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
             index
         );
     }
-    assert_eq!(decisions[0]["notional_usdt"], "100");
+    assert_eq!(decisions[0]["requested_notional_usdt"], "100");
     assert_eq!(decisions[2]["quantity_btc"], "0.004");
 
     verify_staged_fills(&result, &decisions);
 
-    let postings = events(&result, "posting");
-    assert_eq!(postings.len(), 10);
-    let mut cash = Decimal::ZERO;
-    let mut btc = Decimal::ZERO;
-    for posting in postings {
-        let balance = if posting["asset"] == "USDT" {
-            &mut cash
+    let ledger_entries = events(&result, "ledger_entry");
+    assert_eq!(ledger_entries.len(), 10);
+    let mut position_usdt = Decimal::ZERO;
+    let mut position_btc = Decimal::ZERO;
+    for ledger_entry in ledger_entries {
+        let position = if ledger_entry["asset"] == "USDT" {
+            &mut position_usdt
         } else {
-            &mut btc
+            &mut position_btc
         };
-        *balance += number(&posting["amount"]);
-        assert_eq!(*balance, number(&posting["balance_after"]));
+        *position += number(&ledger_entry["amount"]);
+        assert_eq!(*position, number(&ledger_entry["position_after"]));
     }
-    assert_eq!(cash, dec!(146.02002424));
-    assert_eq!(btc, dec!(0.01143478));
+    assert_eq!(position_usdt, dec!(146.02002424));
+    assert_eq!(position_btc, dec!(0.01143478));
     assert_eq!(
         result["portfolios"][0],
         json!({
             "strategy_id": "scripted",
             "summary": {
-                "cash_usdt": "146.02002424",
-                "btc": "0.01143478",
-                "btc_value_usdt": "125.78258000",
+                "position_usdt": "146.02002424",
+                "position_btc": "0.01143478",
+                "btc_position_value_usdt": "125.78258000",
                 "equity_usdt": "271.80260424",
                 "total_deposited_usdt": "250.00000000",
                 "total_fees_usdt": "1.97999976"
@@ -190,10 +197,14 @@ fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
         })
     );
 
+    verify_staged_contexts(&contexts);
+}
+
+fn verify_staged_contexts(contexts: &[Value]) {
     assert_eq!(contexts.len(), 4);
     assert_eq!(
         contexts[0]["portfolio"],
-        json!({"cash_usdt": "250", "btc": "0"})
+        json!({"position_usdt": "250", "position_btc": "0"})
     );
     assert_eq!(contexts[0]["previous_order"], Value::Null);
     assert_eq!(contexts[0]["candle"]["close_time"], "2026-01-02T00:00:00Z");
@@ -201,22 +212,22 @@ fn worked_strategy_reconciles_fills_and_postings_to_the_final_summary() {
     assert_eq!(contexts[0]["candle"]["high"], "10500");
     assert_eq!(
         contexts[1]["portfolio"],
-        json!({"cash_usdt": "149", "btc": "0.01"})
+        json!({"position_usdt": "149", "position_btc": "0.01"})
     );
     assert_eq!(
         contexts[1]["previous_order"],
         json!({
             "status": "filled", "side": "buy", "price": "10000", "quantity_btc": "0.01",
-            "gross_usdt": "100", "fee_usdt": "1"
+            "gross_notional_usdt": "100", "fee_usdt": "1"
         })
     );
     assert_eq!(
         contexts[2]["portfolio"],
-        json!({"cash_usdt": "98.50002424", "btc": "0.01543478"})
+        json!({"position_usdt": "98.50002424", "position_btc": "0.01543478"})
     );
     assert_eq!(
         contexts[3]["portfolio"],
-        json!({"cash_usdt": "146.02002424", "btc": "0.01143478"})
+        json!({"position_usdt": "146.02002424", "position_btc": "0.01143478"})
     );
     assert_eq!(contexts[3]["previous_order"]["side"], "sell");
 }
@@ -225,7 +236,10 @@ fn verify_staged_fills(result: &Value, decisions: &[&Value]) {
     let fills = events(result, "fill");
     assert_eq!(fills.len(), 3);
     assert_eq!(events(result, "fee").len(), 3);
-    for (index, (side, price, quantity, gross, fee, btc_change, gross_change, fee_change)) in [
+    for (
+        index,
+        (side, price, quantity, gross_notional, fee, btc_change, usdt_change, fee_change),
+    ) in [
         (
             "buy",
             "10000",
@@ -264,23 +278,24 @@ fn verify_staged_fills(result: &Value, decisions: &[&Value]) {
         assert_eq!(fill["side"], side);
         assert_eq!(fill["price"], price);
         assert_eq!(fill["quantity_btc"], quantity);
-        assert_eq!(fill["gross_usdt"], gross);
+        assert_eq!(fill["gross_notional_usdt"], gross_notional);
         assert_eq!(linked(result, fill, "decision_id"), decisions[index]);
         assert_eq!(
             linked(result, fill, "candle_open_id")["candle_index"],
             index + 1
         );
-        verify_posting(result, fill, "gross_posting_id", "USDT", gross_change);
-        verify_posting(result, fill, "btc_posting_id", "BTC", btc_change);
+        verify_ledger_entry(result, fill, "usdt_ledger_entry_id", "USDT", usdt_change);
+        verify_ledger_entry(result, fill, "btc_ledger_entry_id", "BTC", btc_change);
         let fee_event = linked(result, fill, "fee_id");
         assert_eq!(fee_event["fill_id"], fill["id"]);
         assert_eq!(fee_event["amount"], fee);
-        verify_posting(result, fee_event, "posting_id", "USDT", fee_change);
+        assert_eq!(fee_event["asset"], "USDT");
+        verify_ledger_entry(result, fee_event, "ledger_entry_id", "USDT", fee_change);
     }
 }
 
 #[test]
-fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_postings() {
+fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_ledger_entries() {
     let (mut market, mut schedule) = fixture();
     schedule.deposits[0].amount = dec!(100);
     market.candles[2].open = dec!(10000);
@@ -292,7 +307,7 @@ fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_postings() {
     );
     let rejected = events(&result, "rejection");
     assert_eq!(rejected.len(), 2);
-    assert_eq!(rejected[0]["reason"], "insufficient_cash");
+    assert_eq!(rejected[0]["reason"], "insufficient_usdt");
     assert_eq!(rejected[0]["required"], "101.00000000");
     assert_eq!(rejected[0]["available"], "100.00000000");
     assert_eq!(rejected[0]["asset"], "USDT");
@@ -307,17 +322,17 @@ fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_postings() {
     );
     assert_eq!(events(&result, "fee"), [] as [&Value; 0]);
     assert_eq!(events(&result, "fill"), [] as [&Value; 0]);
-    assert_eq!(events(&result, "posting").len(), 1);
+    assert_eq!(events(&result, "ledger_entry").len(), 1);
     assert_eq!(
         contexts[1]["previous_order"],
         json!({
-            "status": "rejected", "side": "buy", "reason": "insufficient_cash"
+            "status": "rejected", "side": "buy", "reason": "insufficient_usdt"
         })
     );
     assert_eq!(contexts[2]["previous_order"]["reason"], "zero_quantity");
     assert_eq!(contexts[3]["previous_order"], Value::Null);
     assert_eq!(
-        result["portfolios"][0]["summary"]["cash_usdt"],
+        result["portfolios"][0]["summary"]["position_usdt"],
         "100.00000000"
     );
 
@@ -343,12 +358,15 @@ fn rejections_and_the_final_unfilled_sell_emit_no_fee_or_postings() {
         "sell"
     );
     assert_eq!(events(&result, "fee").len(), 1);
-    assert_eq!(events(&result, "posting").len(), 4);
-    assert_eq!(result["portfolios"][0]["summary"]["btc"], "0.01000000");
+    assert_eq!(events(&result, "ledger_entry").len(), 4);
+    assert_eq!(
+        result["portfolios"][0]["summary"]["position_btc"],
+        "0.01000000"
+    );
 }
 
 #[test]
-fn satoshi_sale_rounds_gross_then_fee_and_rejects_zero_rounded_gross() {
+fn satoshi_sale_rounds_gross_notional_before_fees_and_rejects_zero_gross_notional() {
     let (mut market, mut schedule) = fixture();
     schedule.deposits[0].amount = dec!(0.00000003);
     for candle in &mut market.candles {
@@ -360,20 +378,26 @@ fn satoshi_sale_rounds_gross_then_fee_and_rejects_zero_rounded_gross() {
     let decisions = || [buy("0.00000002"), sell("0.00000001")];
     let (result, _) = scripted(&market, &schedule, dec!(0.25), decisions());
     let fills = events(&result, "fill");
-    assert_eq!(fills[1]["gross_usdt"], "0.00000002");
+    assert_eq!(fills[1]["gross_notional_usdt"], "0.00000002");
     assert_eq!(linked(&result, fills[1], "fee_id")["amount"], "0.00000001");
     assert_eq!(
-        result["portfolios"][0]["summary"]["cash_usdt"],
+        result["portfolios"][0]["summary"]["position_usdt"],
         "0.00000001"
     );
-    assert_eq!(result["portfolios"][0]["summary"]["btc"], "0.00000000");
+    assert_eq!(
+        result["portfolios"][0]["summary"]["position_btc"],
+        "0.00000000"
+    );
 
     market.candles[2].open = dec!(0.49);
     let (result, _) = scripted(&market, &schedule, dec!(0.25), decisions());
-    assert_eq!(events(&result, "rejection")[0]["reason"], "zero_gross");
+    assert_eq!(
+        events(&result, "rejection")[0]["reason"],
+        "zero_gross_notional"
+    );
     assert_eq!(events(&result, "fill").len(), 1);
     assert_eq!(events(&result, "fee").len(), 1);
-    assert_eq!(events(&result, "posting").len(), 4);
+    assert_eq!(events(&result, "ledger_entry").len(), 4);
 }
 
 #[test]
@@ -411,29 +435,29 @@ fn deposits_are_credited_in_time_and_file_order_before_close_and_open() {
         boundary,
         [
             "deposit",
-            "posting",
+            "ledger_entry",
             "deposit",
-            "posting",
+            "ledger_entry",
             "candle_close",
             "decision",
             "candle_open",
             "fill",
             "fee",
-            "posting",
-            "posting",
-            "posting"
+            "ledger_entry",
+            "ledger_entry",
+            "ledger_entry"
         ]
     );
-    assert_eq!(contexts[0]["portfolio"]["cash_usdt"], "102");
-    assert_eq!(contexts[1]["portfolio"]["cash_usdt"], "11");
-    assert_eq!(contexts[3]["portfolio"]["cash_usdt"], "14");
+    assert_eq!(contexts[0]["portfolio"]["position_usdt"], "102");
+    assert_eq!(contexts[1]["portfolio"]["position_usdt"], "11");
+    assert_eq!(contexts[3]["portfolio"]["position_usdt"], "14");
 }
 
 fn builtin_settings() -> Builtins {
     Builtins {
-        buy_budget_usdt: dec!(100),
+        requested_notional_usdt: dec!(100),
         scheduled_every: 7,
-        drawdown_threshold: dec!(0.10),
+        price_drawdown_threshold: dec!(0.10),
     }
 }
 
@@ -443,7 +467,7 @@ fn both_builtins_reconcile_walkthrough_equity() {
         serde_json::from_str(include_str!("../../../fixtures/walkthrough/candles.json")).unwrap();
     let schedule =
         serde_json::from_str(include_str!("../../../fixtures/walkthrough/deposits.json")).unwrap();
-    let result = replay(
+    let result = backtest(
         &market,
         &schedule,
         dec!(0.01),
@@ -490,7 +514,7 @@ fn a_drawdown_rejection_consumes_the_crossing_and_deposits_do_not_trigger_schedu
     );
     let market = serde_json::from_value(source).unwrap();
     schedule.deposits[0].time = "2026-02-04T12:00:00Z".parse().unwrap();
-    let result = replay(
+    let result = backtest(
         &market,
         &schedule,
         dec!(0.01),
@@ -519,7 +543,7 @@ fn a_drawdown_rejection_consumes_the_crossing_and_deposits_do_not_trigger_schedu
     assert_eq!(fills.len(), 1);
     assert_eq!(fills[0]["portfolio"], "drawdown");
     assert_eq!(
-        result["portfolios"][0]["summary"]["cash_usdt"],
+        result["portfolios"][0]["summary"]["position_usdt"],
         "250.00000000"
     );
 }
@@ -531,7 +555,7 @@ fn zero_fee_fill_has_a_fee_event_and_a_zero_debit() {
     let fees = events(&result, "fee");
     assert_eq!(fees.len(), 1);
     assert_eq!(fees[0]["amount"], "0.00000000");
-    verify_posting(&result, fees[0], "posting_id", "USDT", "0.00000000");
+    verify_ledger_entry(&result, fees[0], "ledger_entry_id", "USDT", "0.00000000");
 }
 
 #[test]
@@ -540,7 +564,7 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
     for (decision, message) in [
         (
             buy("0.000000001"),
-            "notional_usdt must have at most 8 decimal places",
+            "requested_notional_usdt must have at most 8 decimal places",
         ),
         (sell("-1"), "quantity_btc must be positive"),
         (
@@ -560,7 +584,7 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
             decisions: [decision].into(),
             ..Script::default()
         };
-        let error = replay(
+        let error = backtest(
             &market,
             &schedule,
             dec!(0.01),
@@ -570,7 +594,7 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
             },
         )
         .unwrap_err();
-        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(matches!(error, BacktestError::InvalidInput(_)));
         let text = error.to_string();
         assert!(
             text.contains("candle 0 close (2026-01-02T00:00:00Z)"),
@@ -581,17 +605,17 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
 }
 
 #[test]
-fn invalid_settings_and_inexact_balances_fail_the_run() {
+fn invalid_settings_and_inexact_positions_fail_the_run() {
     let (market, mut schedule) = fixture();
     for fee in [dec!(-0.01), dec!(1), dec!(0.000000001)] {
-        let error = replay(
+        let error = backtest(
             &market,
             &schedule,
             fee,
             Strategies::Builtins(builtin_settings()),
         )
         .unwrap_err();
-        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(matches!(error, BacktestError::InvalidInput(_)));
         assert!(error.to_string().contains("fee_rate"));
     }
 
@@ -605,50 +629,50 @@ fn invalid_settings_and_inexact_balances_fail_the_run() {
         ),
         (
             Builtins {
-                buy_budget_usdt: Decimal::ZERO,
+                requested_notional_usdt: Decimal::ZERO,
                 ..builtin_settings()
             },
-            "buy_budget_usdt",
+            "requested_notional_usdt",
         ),
         (
             Builtins {
-                drawdown_threshold: dec!(1.01),
+                price_drawdown_threshold: dec!(1.01),
                 ..builtin_settings()
             },
-            "drawdown_threshold",
+            "price_drawdown_threshold",
         ),
     ] {
-        let error = replay(
+        let error = backtest(
             &market,
             &schedule,
             dec!(0.01),
             Strategies::Builtins(settings),
         )
         .unwrap_err();
-        assert!(matches!(error, ReplayError::InvalidInput(_)));
+        assert!(matches!(error, BacktestError::InvalidInput(_)));
         assert!(error.to_string().contains(field));
     }
 
     schedule.deposits[0].amount = dec!(100000000000000000000000);
-    schedule.deposits.push(trellis_replay::Deposit {
+    schedule.deposits.push(trellis_backtest::Deposit {
         id: "tick".into(),
         amount: dec!(0.00000001),
         ..schedule.deposits[0].clone()
     });
-    let error = replay(
+    let error = backtest(
         &market,
         &schedule,
         Decimal::ZERO,
         Strategies::Builtins(builtin_settings()),
     )
     .unwrap_err();
-    assert_eq!(error, ReplayError::Arithmetic("summing deposits"));
+    assert_eq!(error, BacktestError::Arithmetic("summing deposits"));
 }
 
 #[test]
 fn validated_inputs_start_each_run_with_fresh_portfolios() {
     let (market, schedule) = fixture();
-    let inputs = trellis_replay::ReplayInputs::new(&market, &schedule, dec!(0.01)).unwrap();
+    let inputs = trellis_backtest::BacktestInputs::new(&market, &schedule, dec!(0.01)).unwrap();
     let run = || {
         let result = inputs
             .run(Strategies::Builtins(builtin_settings()))

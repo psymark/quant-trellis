@@ -13,7 +13,7 @@ A research question together with the strategies, market history, funding schedu
 A historical simulation of one or more strategies under the conditions of an **Experiment**.
 
 **Trace**:
-The ordered record of events in a **Backtest**, linking market observations to decisions and financial events to changes in balances.
+The ordered record of events in a **Backtest**, linking market observations to decisions and financial events to changes in **Positions**.
 
 **Strategy**:
 A rule for choosing whether and how much to buy or sell, or whether to hold.
@@ -64,7 +64,7 @@ A request to buy or sell the **Base asset** at the **Next open**, arising from a
 
 **Requested notional**:
 The amount of the **Quote asset** a **Strategy** requests to spend on a buy before fees. Rounding down the quantity of the **Base asset** can make the **Gross notional** smaller than the requested amount.
-_Avoid_: Buy notional, total cost
+_Avoid_: Total cost
 
 **Fill**:
 The execution of an **Order** at a specific price for a specific quantity of the **Base asset**.
@@ -83,7 +83,6 @@ The collection of **Positions** tracked independently for one **Strategy** in a 
 
 **Deposit**:
 An external contribution of an **Asset** to a **Portfolio**. In a BTC/USDT **Backtest**, each **Deposit** increases the USDT **Position**.
-_Avoid_: Buy budget
 
 **Valuation currency**:
 The common unit in which a **Portfolio** reports **Position values** and **Equity**. In a BTC/USDT **Backtest**, USDT serves as both the **Quote asset** and the **Valuation currency**.

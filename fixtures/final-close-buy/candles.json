@@ -1,6 +1,6 @@
 {
-  "schema": "quant-trellis.candles.v1",
-  "instrument": "BTC/USDT",
+  "schema": "quant-trellis.candles.v2",
+  "trading_pair": "BTC/USDT",
   "interval": "1d",
   "source": {
     "kind": "synthetic"
