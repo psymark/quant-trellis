@@ -18,7 +18,7 @@ clap = { version = "4.6", features = ["derive"] }
 num-bigint = "0.5"
 semver = "1"
 serde_path_to_error = "0.1"
-sha2 = "0.10"
+sha2 = "0.11"
 
 [profile.release]
 # Panic on integer overflow in release builds instead of wrapping silently.
