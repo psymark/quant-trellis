@@ -99,10 +99,10 @@ def on_close(context):
 fn startup_validates_the_interface_and_requires_a_reply() {
     let files = TempFiles::new();
     let path = files.strategy(
-        "TRELLIS_API_VERSION = 1\ndef on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n",
+        "TRELLIS_API_VERSION = 999\ndef on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n",
     );
     assert_failure(&path, &["unsupported TRELLIS_API_VERSION"]);
-    let path = files.strategy("STRATEGY_VERSION = 'v1'\ndef on_close(context):\n    pass\n");
+    let path = files.strategy("STRATEGY_VERSION = 'invalid'\ndef on_close(context):\n    pass\n");
     assert_failure(&path, &["STRATEGY_VERSION", "semantic version"]);
     let path = files.strategy("import time\ntime.sleep(60)\n");
     assert_failure(&path, &["starting Python strategy", "timed out"]);
@@ -133,7 +133,7 @@ fn rejects_invalid_decisions_and_exceptions_at_the_callback_candle() {
 fn action_must_be_a_string_and_match_the_exact_decision_shape() {
     let files = TempFiles::new();
     for decision in [
-        "{'action': 'buy', 'notional_usdt': '100', 'reason': 'obsolete field'}",
+        "{'action': 'buy', 'requested_notional_usdt': '100', 'extra': 'x', 'reason': 'entry'}",
         "{'action': 0, 'requested_notional_usdt': '100', 'reason': 'entry'}",
         "{'action': 1, 'quantity_btc': '0.01', 'reason': 'exit'}",
         "{'action': 2, 'reason': 'wait'}",

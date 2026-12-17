@@ -4,8 +4,6 @@ Start with the [two commands in the README](../README.md#run-the-offline-backtes
 
 ## File and strategy contracts
 
-Use these versions together. Earlier field names and schema versions are unsupported.
-
 | Contract | Version | Key fields |
 | --- | --- | --- |
 | Candles | `quant-trellis.candles.v2` | `trading_pair` identifies BTC/USDT. |

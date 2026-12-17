@@ -248,7 +248,7 @@ fn deposits_are_independent_credits_through_final_close() {
         assert!(error.contains("deposit row 2"), "{error}");
         assert!(error.contains(diagnostic), "{error}");
     }
-    fixture["deposits"][0]["purchase_budget"] = json!("100");
+    fixture["deposits"][0]["extra"] = json!("100");
     assert!(serde_json::from_value::<DepositFile>(fixture).is_err());
 }
 
@@ -280,23 +280,25 @@ fn deposit_input_errors_identify_the_record_and_field() {
 }
 
 #[test]
-fn v2_inputs_reject_old_schema_versions_and_field_names() {
+fn inputs_reject_unsupported_schemas_and_unknown_fields() {
     let mut market: CandleFile = serde_json::from_str(CANDLES).unwrap();
     let final_close = market.validate().unwrap().close_time;
     let mut deposits: DepositFile = serde_json::from_str(DEPOSITS).unwrap();
-    market.schema = "quant-trellis.candles.v1".into();
-    deposits.schema = "quant-trellis.deposits.v1".into();
+    market.schema = "quant-trellis.candles.v999".into();
+    deposits.schema = "quant-trellis.deposits.v999".into();
     assert!(market.validate().is_err());
     assert!(deposits.validate(final_close).is_err());
 
-    let market = CANDLES.replace("\"trading_pair\"", "\"instrument\"");
-    let deposits = DEPOSITS.replace("\"asset\"", "\"currency\"");
-    assert!(serde_json::from_str::<CandleFile>(&market).is_err());
-    assert!(serde_json::from_str::<DepositFile>(&deposits).is_err());
+    let mut market: Value = serde_json::from_str(CANDLES).unwrap();
+    let mut deposits: Value = serde_json::from_str(DEPOSITS).unwrap();
+    market["extra"] = json!(true);
+    deposits["extra"] = json!(true);
+    assert!(serde_json::from_value::<CandleFile>(market).is_err());
+    assert!(serde_json::from_value::<DepositFile>(deposits).is_err());
 }
 
 #[test]
-fn v2_documents_and_rows_require_named_fields() {
+fn documents_and_rows_require_named_fields() {
     let market: Value = serde_json::from_str(CANDLES).unwrap();
     let deposits: Value = serde_json::from_str(DEPOSITS).unwrap();
     let mut source = market.clone();
