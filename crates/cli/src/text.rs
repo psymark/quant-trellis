@@ -5,7 +5,7 @@ use std::{
 };
 
 use rust_decimal::Decimal;
-use trellis_replay::{Decision, EventId, EventKind, PortfolioSummary, format_eight_places};
+use trellis_backtest::{Decision, EventId, EventKind, PortfolioSummary, format_eight_places};
 
 use crate::{Report, StrategyMetadata};
 
@@ -13,14 +13,16 @@ pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
     writeln!(
         out,
         "{} | {} | next-open fills",
-        report.instrument, report.schema
+        report.trading_pair, report.schema
     )?;
     let fee = report.settings.fee_rate;
     if let Some(settings) = report.settings.builtins {
         writeln!(
             out,
-            "Settings buy_budget_usdt={} drawdown_threshold={} fee_rate={fee} scheduled_every={}",
-            settings.buy_budget_usdt, settings.drawdown_threshold, settings.scheduled_every
+            "Settings requested_notional_usdt={} price_drawdown_threshold={} fee_rate={fee} scheduled_every={}",
+            settings.requested_notional_usdt,
+            settings.price_drawdown_threshold,
+            settings.scheduled_every
         )?;
     } else {
         writeln!(out, "Settings fee_rate={fee}")?;
@@ -41,7 +43,7 @@ pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
         }
         write_event(out, &event.kind)?;
     }
-    writeln!(out, "\nFinal balances")?;
+    writeln!(out, "\nFinal positions")?;
     for portfolio in &report.trace.portfolios {
         serde_json::to_writer(&mut *out, &portfolio.strategy_id)?;
         write_summary(out, &portfolio.summary)?;
@@ -50,7 +52,7 @@ pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
 }
 
 fn amount(value: Decimal) -> io::Result<String> {
-    format_eight_places(value).ok_or_else(|| io::Error::other("inexact posting amount"))
+    format_eight_places(value).ok_or_else(|| io::Error::other("inexact ledger entry amount"))
 }
 
 // Keep labels, deposit IDs and strategy reasons on one line even with control characters.
@@ -69,10 +71,10 @@ fn field(value: &str) -> io::Result<Cow<'_, str>> {
 fn write_summary(out: &mut impl Write, summary: &PortfolioSummary) -> io::Result<()> {
     writeln!(
         out,
-        " btc={} btc_value_usdt={} cash_usdt={} equity_usdt={} total_deposited_usdt={} total_fees_usdt={}",
-        amount(summary.btc)?,
-        amount(summary.btc_value_usdt)?,
-        amount(summary.cash_usdt)?,
+        " position_btc={} btc_position_value_usdt={} position_usdt={} equity_usdt={} total_deposited_usdt={} total_fees_usdt={}",
+        amount(summary.position_btc)?,
+        amount(summary.btc_position_value_usdt)?,
+        amount(summary.position_usdt)?,
         amount(summary.equity_usdt)?,
         amount(summary.total_deposited_usdt)?,
         amount(summary.total_fees_usdt)?
@@ -82,11 +84,11 @@ fn write_summary(out: &mut impl Write, summary: &PortfolioSummary) -> io::Result
 fn write_decision(out: &mut impl Write, close: EventId, decision: &Decision) -> io::Result<()> {
     match decision {
         Decision::Buy {
-            notional_usdt,
+            requested_notional_usdt,
             reason,
         } => writeln!(
             out,
-            "decision action=buy candle_close_id={close} notional_usdt={notional_usdt} reason={}",
+            "decision action=buy candle_close_id={close} requested_notional_usdt={requested_notional_usdt} reason={}",
             field(reason)?
         ),
         Decision::Sell {
@@ -135,10 +137,10 @@ fn write_event(out: &mut impl Write, kind: &EventKind) -> io::Result<()> {
         EventKind::Deposit {
             deposit_id,
             amount: credit,
-            posting_id,
+            ledger_entry_id,
         } => writeln!(
             out,
-            "deposit amount={} deposit_id={} posting_id={posting_id}",
+            "deposit amount={} deposit_id={} ledger_entry_id={ledger_entry_id}",
             amount(*credit)?,
             field(deposit_id)?,
         ),
@@ -152,16 +154,16 @@ fn write_event(out: &mut impl Write, kind: &EventKind) -> io::Result<()> {
             side,
             price,
             quantity_btc,
-            gross_usdt,
+            gross_notional_usdt,
             fee_id,
-            gross_posting_id,
-            btc_posting_id,
+            usdt_ledger_entry_id,
+            btc_ledger_entry_id,
         } => writeln!(
             out,
-            "fill btc_posting_id={btc_posting_id} candle_open_id={candle_open_id} \
-             decision_id={decision_id} fee_id={fee_id} gross_posting_id={gross_posting_id} \
-             gross_usdt={} price={price} quantity_btc={} side={side}",
-            amount(*gross_usdt)?,
+            "fill btc_ledger_entry_id={btc_ledger_entry_id} candle_open_id={candle_open_id} \
+             decision_id={decision_id} fee_id={fee_id} usdt_ledger_entry_id={usdt_ledger_entry_id} \
+             gross_notional_usdt={} price={price} quantity_btc={} side={side}",
+            amount(*gross_notional_usdt)?,
             amount(*quantity_btc)?
         ),
         EventKind::Rejection {
@@ -171,7 +173,7 @@ fn write_event(out: &mut impl Write, kind: &EventKind) -> io::Result<()> {
             reason,
             price,
             quantity_btc,
-            gross_usdt,
+            gross_notional_usdt,
             fee_usdt,
             asset,
             required,
@@ -179,11 +181,11 @@ fn write_event(out: &mut impl Write, kind: &EventKind) -> io::Result<()> {
         } => writeln!(
             out,
             "rejection asset={asset} available={} candle_open_id={candle_open_id} decision_id={decision_id} fee_usdt={} \
-             gross_usdt={} price={price} quantity_btc={} \
+             gross_notional_usdt={} price={price} quantity_btc={} \
              reason={reason} required={} side={side}",
             amount(*available)?,
             amount(*fee_usdt)?,
-            amount(*gross_usdt)?,
+            amount(*gross_notional_usdt)?,
             amount(*quantity_btc)?,
             amount(*required)?
         ),
@@ -192,25 +194,28 @@ fn write_event(out: &mut impl Write, kind: &EventKind) -> io::Result<()> {
         }
         EventKind::Fee {
             fill_id,
-            posting_id,
+            ledger_entry_id,
             amount: fee,
-            currency,
+            asset,
         } => writeln!(
             out,
-            "fee amount={} currency={currency} fill_id={fill_id} posting_id={posting_id}",
+            "fee amount={} asset={asset} fill_id={fill_id} ledger_entry_id={ledger_entry_id}",
             amount(*fee)?,
         ),
-        EventKind::Posting { posting } => write_posting(out, posting),
+        EventKind::LedgerEntry { ledger_entry } => write_ledger_entry(out, ledger_entry),
     }
 }
 
-fn write_posting(out: &mut impl Write, posting: &trellis_replay::Posting) -> io::Result<()> {
+fn write_ledger_entry(
+    out: &mut impl Write,
+    ledger_entry: &trellis_backtest::LedgerEntry,
+) -> io::Result<()> {
     writeln!(
         out,
-        "posting amount={} asset={} balance_after={} cause_id={}",
-        amount(posting.amount)?,
-        posting.asset,
-        amount(posting.balance_after)?,
-        posting.cause_id
+        "ledger_entry amount={} asset={} position_after={} cause_id={}",
+        amount(ledger_entry.amount)?,
+        ledger_entry.asset,
+        amount(ledger_entry.position_after)?,
+        ledger_entry.cause_id
     )
 }

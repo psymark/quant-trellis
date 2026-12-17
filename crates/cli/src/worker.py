@@ -57,8 +57,8 @@ def load_strategy(source):
     sys.modules[name] = module
     exec(compile(bytes(source), module.__file__, "exec", dont_inherit=True), vars(module))
     version = getattr(module, "TRELLIS_API_VERSION", None)
-    if type(version) is not int or version != 1:
-        raise ValueError("unsupported TRELLIS_API_VERSION, expected 1")
+    if type(version) is not int or version != 2:
+        raise ValueError("unsupported TRELLIS_API_VERSION, expected 2")
     strategy_id = getattr(module, "STRATEGY_ID", None)
     if not isinstance(strategy_id, str) or not strategy_id:
         raise ValueError("STRATEGY_ID must be a nonempty string")

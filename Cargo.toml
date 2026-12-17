@@ -63,6 +63,6 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 
-# Each replay hashes the complete CLI executable, even in debug builds.
+# Each backtest hashes the complete CLI executable, even in debug builds.
 [profile.dev.package.sha2]
 opt-level = 3

@@ -13,7 +13,7 @@ A research question together with the strategies, market history, funding schedu
 A historical simulation of one or more strategies under the conditions of an **Experiment**.
 
 **Trace**:
-The ordered record of events in a **Backtest**, linking market observations to decisions and financial events to changes in balances.
+The ordered record of events in a **Backtest**, linking market observations to decisions and financial events to changes in **Positions**.
 
 **Strategy**:
 A rule for choosing whether and how much to buy or sell, or whether to hold.

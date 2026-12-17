@@ -1,5 +1,5 @@
 //! Golden outputs omit only the build-specific executable digest, checked separately.
-//! Regenerate with `TRELLIS_BLESS=1 cargo test -p trellis-cli --test replay`.
+//! Regenerate with `TRELLIS_BLESS=1 cargo test -p trellis-cli --test backtest`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use trellis_replay::sha256;
+use trellis_backtest::sha256;
 
 const BIN: &str = env!("CARGO_BIN_EXE_trellis");
 
@@ -24,10 +24,10 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn replay(name: &str) -> Command {
+fn backtest(name: &str) -> Command {
     let mut command = Command::new(BIN);
     command
-        .arg("replay")
+        .arg("backtest")
         .arg("--candles")
         .arg(fixture(name).join("candles.json"))
         .arg("--deposits")
@@ -71,12 +71,12 @@ fn builtins_match_both_formats() {
         "staggered-deposits",
     ] {
         let dir = fixture(name);
-        let text = output(&mut replay(name));
+        let text = output(&mut backtest(name));
         golden(&dir.join("expected.txt"), &text);
-        let json = output(replay(name).args(["--format", "json"]));
+        let json = output(backtest(name).args(["--format", "json"]));
         let report: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(report["engine"]["executable_sha256"], digest);
-        assert_eq!(report["schema"], "quant-trellis.replay.v2");
+        assert_eq!(report["schema"], "quant-trellis.backtest.v3");
         golden(
             &dir.join("expected.json"),
             &json.replace(&digest, "<executable_sha256>"),
@@ -113,22 +113,22 @@ fn builtins_match_both_formats() {
 
 #[test]
 fn settings_and_modes() {
-    let report: Value = serde_json::from_str(&output(replay("walkthrough").args([
+    let report: Value = serde_json::from_str(&output(backtest("walkthrough").args([
         "--format",
         "json",
         "--fee-rate",
         "0",
         "--scheduled-every",
         "2",
-        "--drawdown-threshold",
+        "--price-drawdown-threshold",
         "1",
-        "--buy-budget-usdt",
+        "--requested-notional-usdt",
         "50",
     ])))
     .unwrap();
     assert_eq!(
         report["settings"],
-        json!({"fee_rate":"0","scheduled_every":2,"drawdown_threshold":"1","buy_budget_usdt":"50"})
+        json!({"fee_rate":"0","scheduled_every":2,"price_drawdown_threshold":"1","requested_notional_usdt":"50"})
     );
     assert_eq!(
         report["portfolios"][0]["summary"]["equity_usdt"],
@@ -138,14 +138,14 @@ fn settings_and_modes() {
         &["--scheduled-every", "0"][..],
         &["--fee-rate", "1"],
         &["--fee-rate", "1e-3"],
-        &["--drawdown-threshold", "1.01"],
-        &["--buy-budget-usdt", "0"],
+        &["--price-drawdown-threshold", "1.01"],
+        &["--requested-notional-usdt", "0"],
         &["--python", "python3"],
         &["--strategy", "unused", "--scheduled-every", "7"],
-        &["--strategy", "unused", "--drawdown-threshold", "0.10"],
-        &["--strategy", "unused", "--buy-budget-usdt", "100"],
+        &["--strategy", "unused", "--price-drawdown-threshold", "0.10"],
+        &["--strategy", "unused", "--requested-notional-usdt", "100"],
     ] {
-        let run = replay("walkthrough").args(args).output().unwrap();
+        let run = backtest("walkthrough").args(args).output().unwrap();
         assert!(
             !run.status.success() && run.stdout.is_empty() && !run.stderr.is_empty(),
             "{args:?}"
@@ -155,7 +155,7 @@ fn settings_and_modes() {
 }
 
 #[test]
-fn import_can_feed_replay() {
+fn import_can_feed_backtest() {
     let dir = std::env::temp_dir().join(format!("trellis-import-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let csv = dir.join("data.csv");
@@ -182,19 +182,19 @@ fn import_can_feed_replay() {
     fs::write(&candles, raw).unwrap();
     fs::write(
         &deposits,
-        r#"{"schema":"quant-trellis.deposits.v1","currency":"USDT","deposits":[]}"#,
+        r#"{"schema":"quant-trellis.deposits.v2","asset":"USDT","deposits":[]}"#,
     )
     .unwrap();
     let mut command = Command::new(BIN);
     command
-        .args(["replay", "--candles"])
+        .args(["backtest", "--candles"])
         .arg(&candles)
         .arg("--deposits")
         .arg(&deposits);
     assert!(output(&mut command).contains("unfilled"));
     let invalid = json!({
-        "schema":"quant-trellis.deposits.v1",
-        "currency":"USDT",
+        "schema":"quant-trellis.deposits.v2",
+        "asset":"USDT",
         "deposits":[{"id":"bad","time":"2026-01-01T00:00:00Z","amount":"1"}]
     });
     fs::write(&deposits, invalid.to_string()).unwrap();
@@ -221,9 +221,9 @@ fn programmable_workflow() {
 }
 
 #[test]
-fn python_text_includes_the_partial_sale_and_final_balances() {
+fn python_text_includes_the_partial_sale_and_final_positions() {
     let text = output(
-        replay("programmable-replay")
+        backtest("programmable-backtest")
             .arg("--strategy")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/staged_entry.py")),
     );
@@ -231,5 +231,5 @@ fn python_text_includes_the_partial_sale_and_final_balances() {
     assert!(text.contains("decision action=sell candle_close_id=#"));
     assert!(text.contains(r#"quantity_btc=0.004 reason="Reduce after recovery""#));
     assert!(text.contains("price=12000 quantity_btc=0.00400000 side=sell"));
-    assert!(text.contains("cash_usdt=146.02002424 equity_usdt=271.80260424"));
+    assert!(text.contains("position_usdt=146.02002424 equity_usdt=271.80260424"));
 }

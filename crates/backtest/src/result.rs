@@ -1,4 +1,4 @@
-//! The replay trace. Event links refer to one-based positions in the trace.
+//! The backtest trace. Event links refer to one-based positions in the trace.
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use serde::{Serialize, Serializer, ser};
 use crate::{Decision, Side, format_eight_places};
 
 #[derive(Debug, Serialize)]
-pub struct ReplayResult {
+pub struct BacktestResult {
     pub events: Vec<Event>,
     pub portfolios: Vec<PortfolioResult>,
 }
@@ -22,17 +22,17 @@ pub struct PortfolioResult {
 
 #[derive(Debug, Serialize)]
 pub struct PortfolioSummary {
-    #[serde(serialize_with = "write_posting")]
-    pub cash_usdt: Decimal,
-    #[serde(serialize_with = "write_posting")]
-    pub btc: Decimal,
-    #[serde(serialize_with = "write_posting")]
-    pub btc_value_usdt: Decimal,
-    #[serde(serialize_with = "write_posting")]
+    #[serde(serialize_with = "write_eight_places")]
+    pub position_usdt: Decimal,
+    #[serde(serialize_with = "write_eight_places")]
+    pub position_btc: Decimal,
+    #[serde(serialize_with = "write_eight_places")]
+    pub btc_position_value_usdt: Decimal,
+    #[serde(serialize_with = "write_eight_places")]
     pub equity_usdt: Decimal,
-    #[serde(serialize_with = "write_posting")]
+    #[serde(serialize_with = "write_eight_places")]
     pub total_deposited_usdt: Decimal,
-    #[serde(serialize_with = "write_posting")]
+    #[serde(serialize_with = "write_eight_places")]
     pub total_fees_usdt: Decimal,
 }
 
@@ -78,9 +78,9 @@ pub enum EventKind {
     },
     Deposit {
         deposit_id: String,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
         amount: Decimal,
-        posting_id: EventId,
+        ledger_entry_id: EventId,
     },
     Decision {
         candle_close_id: EventId,
@@ -92,13 +92,13 @@ pub enum EventKind {
         candle_open_id: EventId,
         side: Side,
         price: Decimal,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
         quantity_btc: Decimal,
-        #[serde(serialize_with = "write_posting")]
-        gross_usdt: Decimal,
+        #[serde(serialize_with = "write_eight_places")]
+        gross_notional_usdt: Decimal,
         fee_id: EventId,
-        gross_posting_id: EventId,
-        btc_posting_id: EventId,
+        usdt_ledger_entry_id: EventId,
+        btc_ledger_entry_id: EventId,
     },
     Rejection {
         decision_id: EventId,
@@ -106,16 +106,16 @@ pub enum EventKind {
         side: Side,
         reason: RejectionReason,
         price: Decimal,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
         quantity_btc: Decimal,
-        #[serde(serialize_with = "write_posting")]
-        gross_usdt: Decimal,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
+        gross_notional_usdt: Decimal,
+        #[serde(serialize_with = "write_eight_places")]
         fee_usdt: Decimal,
         asset: Asset,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
         required: Decimal,
-        #[serde(serialize_with = "write_posting")]
+        #[serde(serialize_with = "write_eight_places")]
         available: Decimal,
     },
     Unfilled {
@@ -124,22 +124,22 @@ pub enum EventKind {
     },
     Fee {
         fill_id: EventId,
-        posting_id: EventId,
-        #[serde(serialize_with = "write_posting")]
+        ledger_entry_id: EventId,
+        #[serde(serialize_with = "write_eight_places")]
         amount: Decimal,
-        currency: Asset,
+        asset: Asset,
     },
-    Posting {
+    LedgerEntry {
         #[serde(flatten)]
-        posting: Posting,
+        ledger_entry: LedgerEntry,
     },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectionReason {
     ZeroQuantity,
-    ZeroGross,
-    InsufficientCash,
+    ZeroGrossNotional,
+    InsufficientUsdt,
     InsufficientBtc,
 }
 
@@ -147,8 +147,8 @@ impl std::fmt::Display for RejectionReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ZeroQuantity => "zero_quantity",
-            Self::ZeroGross => "zero_gross",
-            Self::InsufficientCash => "insufficient_cash",
+            Self::ZeroGrossNotional => "zero_gross_notional",
+            Self::InsufficientUsdt => "insufficient_usdt",
             Self::InsufficientBtc => "insufficient_btc",
         })
     }
@@ -182,18 +182,18 @@ impl Serialize for Asset {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Posting {
+pub struct LedgerEntry {
     pub asset: Asset,
-    #[serde(serialize_with = "write_posting")]
+    #[serde(serialize_with = "write_eight_places")]
     pub amount: Decimal,
     pub cause_id: EventId,
-    #[serde(serialize_with = "write_posting")]
-    pub balance_after: Decimal,
+    #[serde(serialize_with = "write_eight_places")]
+    pub position_after: Decimal,
 }
 
-fn write_posting<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
+fn write_eight_places<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
     let formatted = format_eight_places(*value).ok_or_else(|| {
-        ser::Error::custom("posting cannot be formatted exactly at 8 decimal places")
+        ser::Error::custom("amount cannot be formatted exactly at 8 decimal places")
     })?;
     serializer.serialize_str(&formatted)
 }

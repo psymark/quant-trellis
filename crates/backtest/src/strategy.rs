@@ -3,8 +3,8 @@
 use rust_decimal::Decimal;
 
 use crate::{
-    Builtins, Context, Decision, ReplayError, Strategies, Strategy,
-    arithmetic::{check_posting_precision, floor_drawdown},
+    BacktestError, Builtins, Context, Decision, Strategies, Strategy,
+    arithmetic::{check_precision, floor_price_drawdown},
     execution::Order,
     read_decimal,
 };
@@ -28,14 +28,14 @@ pub const BUILTIN_STRATEGIES: [BuiltinIdentity; 2] = [SCHEDULED, DRAWDOWN];
 
 pub(crate) enum Runner<'a> {
     Scheduled {
-        budget: String,
+        requested_notional: String,
         every: usize,
     },
     Drawdown {
-        budget: String,
+        requested_notional: String,
         threshold: Decimal,
         peak: Decimal,
-        in_drawdown: bool,
+        in_price_drawdown: bool,
     },
     Custom {
         id: &'a str,
@@ -44,12 +44,12 @@ pub(crate) enum Runner<'a> {
 }
 
 impl<'a> Runner<'a> {
-    pub fn new(strategies: Strategies<'a>) -> Result<Vec<Self>, ReplayError> {
+    pub fn new(strategies: Strategies<'a>) -> Result<Vec<Self>, BacktestError> {
         match strategies {
             Strategies::Builtins(settings) => Self::builtins(settings),
             Strategies::Custom { id, strategy } => {
                 if id.is_empty() {
-                    return Err(ReplayError::InvalidInput(
+                    return Err(BacktestError::InvalidInput(
                         "strategy id must be nonempty".into(),
                     ));
                 }
@@ -58,40 +58,43 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn builtins(settings: Builtins) -> Result<Vec<Self>, ReplayError> {
+    fn builtins(settings: Builtins) -> Result<Vec<Self>, BacktestError> {
         for (field, value) in [
-            ("buy_budget_usdt", settings.buy_budget_usdt),
-            ("drawdown_threshold", settings.drawdown_threshold),
+            ("requested_notional_usdt", settings.requested_notional_usdt),
+            (
+                "price_drawdown_threshold",
+                settings.price_drawdown_threshold,
+            ),
         ] {
-            check_posting_precision(field, value).map_err(ReplayError::InvalidInput)?;
+            check_precision(field, value).map_err(BacktestError::InvalidInput)?;
         }
-        if settings.buy_budget_usdt <= Decimal::ZERO {
-            return Err(ReplayError::InvalidInput(
-                "buy_budget_usdt must be positive".into(),
+        if settings.requested_notional_usdt <= Decimal::ZERO {
+            return Err(BacktestError::InvalidInput(
+                "requested_notional_usdt must be positive".into(),
             ));
         }
         if settings.scheduled_every == 0 {
-            return Err(ReplayError::InvalidInput(
+            return Err(BacktestError::InvalidInput(
                 "scheduled_every must be positive".into(),
             ));
         }
-        if !(Decimal::ZERO..=Decimal::ONE).contains(&settings.drawdown_threshold) {
-            return Err(ReplayError::InvalidInput(
-                "drawdown_threshold must be between zero and one".into(),
+        if !(Decimal::ZERO..=Decimal::ONE).contains(&settings.price_drawdown_threshold) {
+            return Err(BacktestError::InvalidInput(
+                "price_drawdown_threshold must be between zero and one".into(),
             ));
         }
 
-        let budget = settings.buy_budget_usdt.to_string();
+        let requested_notional = settings.requested_notional_usdt.to_string();
         Ok(vec![
             Self::Scheduled {
-                budget: budget.clone(),
+                requested_notional: requested_notional.clone(),
                 every: settings.scheduled_every,
             },
             Self::Drawdown {
-                budget,
-                threshold: settings.drawdown_threshold,
+                requested_notional,
+                threshold: settings.price_drawdown_threshold,
                 peak: Decimal::ZERO,
-                in_drawdown: false,
+                in_price_drawdown: false,
             },
         ])
     }
@@ -104,32 +107,37 @@ impl<'a> Runner<'a> {
         }
     }
 
-    pub fn decide(&mut self, context: &Context<'_>) -> Result<Decision, ReplayError> {
+    pub fn decide(&mut self, context: &Context<'_>) -> Result<Decision, BacktestError> {
         match self {
-            Self::Scheduled { budget, every } => {
-                Ok(if context.candle_index.is_multiple_of(*every) {
-                    buy(budget, "Scheduled entry")
-                } else {
-                    hold("Between scheduled entries")
-                })
-            }
+            Self::Scheduled {
+                requested_notional,
+                every,
+            } => Ok(if context.candle_index.is_multiple_of(*every) {
+                buy(requested_notional, "Scheduled entry")
+            } else {
+                hold("Between scheduled entries")
+            }),
             Self::Drawdown {
-                budget,
+                requested_notional,
                 threshold,
                 peak,
-                in_drawdown,
+                in_price_drawdown,
             } => {
                 *peak = (*peak).max(context.candle.close);
-                // With an eight-place threshold, flooring the observed drawdown
+                // With an eight-place threshold, flooring the observed price drawdown
                 // to eight places preserves the exact trigger comparison.
-                let drawdown = floor_drawdown(*peak, context.candle.close)
-                    .ok_or(ReplayError::Arithmetic("calculating the observed drawdown"))?;
-                let at_trigger = drawdown >= *threshold;
-                let was_at_trigger = std::mem::replace(in_drawdown, at_trigger);
+                let price_drawdown = floor_price_drawdown(*peak, context.candle.close).ok_or(
+                    BacktestError::Arithmetic("calculating the observed price drawdown"),
+                )?;
+                let at_trigger = price_drawdown >= *threshold;
+                let was_at_trigger = std::mem::replace(in_price_drawdown, at_trigger);
                 Ok(match (at_trigger, was_at_trigger) {
-                    (true, false) => buy(budget, "Close reached the drawdown trigger"),
-                    (true, true) => hold("Close remains at or below the drawdown trigger"),
-                    (false, _) => hold("Close is above the drawdown trigger"),
+                    (true, false) => buy(
+                        requested_notional,
+                        "Close reached the price drawdown trigger",
+                    ),
+                    (true, true) => hold("Close remains at or below the price drawdown trigger"),
+                    (false, _) => hold("Close is above the price drawdown trigger"),
                 })
             }
             Self::Custom { id, strategy } => strategy
@@ -139,9 +147,9 @@ impl<'a> Runner<'a> {
     }
 }
 
-fn buy(budget: &str, reason: &str) -> Decision {
+fn buy(requested_notional: &str, reason: &str) -> Decision {
     Decision::Buy {
-        notional_usdt: budget.into(),
+        requested_notional_usdt: requested_notional.into(),
         reason: reason.into(),
     }
 }
@@ -156,7 +164,7 @@ pub(crate) fn to_order(
     decision: &Decision,
     id: &str,
     context: &Context<'_>,
-) -> Result<Option<Order>, ReplayError> {
+) -> Result<Option<Order>, BacktestError> {
     let reason = match decision {
         Decision::Buy { reason, .. }
         | Decision::Sell { reason, .. }
@@ -188,8 +196,11 @@ pub(crate) fn to_order(
         Ok(value)
     };
     match decision {
-        Decision::Buy { notional_usdt, .. } => Ok(Some(Order::Buy {
-            notional_usdt: amount(notional_usdt, "notional_usdt")?,
+        Decision::Buy {
+            requested_notional_usdt,
+            ..
+        } => Ok(Some(Order::Buy {
+            requested_notional_usdt: amount(requested_notional_usdt, "requested_notional_usdt")?,
         })),
         Decision::Sell { quantity_btc, .. } => Ok(Some(Order::Sell {
             quantity_btc: amount(quantity_btc, "quantity_btc")?,
@@ -198,8 +209,8 @@ pub(crate) fn to_order(
     }
 }
 
-fn decision_error(id: &str, context: &Context<'_>, message: &str) -> ReplayError {
-    ReplayError::InvalidInput(format!(
+fn decision_error(id: &str, context: &Context<'_>, message: &str) -> BacktestError {
+    BacktestError::InvalidInput(format!(
         "strategy {id:?} at candle {} close ({}): {message}",
         context.candle_index, context.candle.close_time
     ))

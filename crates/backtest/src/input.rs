@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 
-use crate::arithmetic::{POSTING_PLACES, too_many_places};
+use crate::arithmetic::{DECIMAL_PLACES, too_many_places};
 
 /// Serde structs also accept sequences. Require a map before decoding named fields,
 /// preserving duplicate-field errors and the caller's input path.
@@ -57,7 +57,7 @@ pub fn read_decimal(value: &str, subject: &str, field: &str) -> Result<Decimal, 
         return Err(invalid());
     }
     let significant = fraction.trim_end_matches('0');
-    if significant.len() > POSTING_PLACES as usize {
+    if significant.len() > DECIMAL_PLACES as usize {
         return Err(format!("{subject}: {}", too_many_places(field)));
     }
     // Bounding the digits also bounds the work on long zero padding.
@@ -108,7 +108,7 @@ pub(crate) fn read_timestamp(value: &str, subject: &str, field: &str) -> Result<
     // The parser would move a leap second to :59, changing the instant.
     if head.ends_with("60") {
         return Err(format!(
-            "{subject}: {field} is a leap second, which the replay does not support"
+            "{subject}: {field} is a leap second, which the backtest does not support"
         ));
     }
     let dot = if nanos.is_empty() { "" } else { "." };

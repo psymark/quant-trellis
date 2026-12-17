@@ -15,7 +15,7 @@ use std::{
 use serde_json::Value;
 
 const METADATA: &str =
-    "TRELLIS_API_VERSION = 1\nSTRATEGY_ID = 'context-test'\nSTRATEGY_VERSION = '1.0.0'\n";
+    "TRELLIS_API_VERSION = 2\nSTRATEGY_ID = 'context-test'\nSTRATEGY_VERSION = '1.0.0'\n";
 
 #[test]
 fn callbacks_see_completed_candles_and_their_own_previous_order() {
@@ -48,34 +48,35 @@ def on_close(context):
     assert all(isinstance(candle[key], str) for key in ('open', 'high', 'low', 'close', 'volume'))
     assert context['fee_rate'] == '0.01'
     portfolio = context['portfolio']
-    assert set(portfolio) == {'cash_usdt', 'btc'}
-    cash = Decimal(portfolio['cash_usdt'])
-    btc = Decimal(portfolio['btc'])
+    assert set(portfolio) == {'position_usdt', 'position_btc'}
+    usdt = Decimal(portfolio['position_usdt'])
+    btc = Decimal(portfolio['position_btc'])
     order = context['previous_order']
     if index == 0:
         assert order is None
-        assert cash == 250 and btc == 0
-        return {'action': 'buy', 'notional_usdt': '250', 'reason': 'Fee rejects this buy'}
+        assert usdt == 250 and btc == 0
+        return {'action': 'buy', 'requested_notional_usdt': '250', 'reason': 'Fee rejects this buy'}
     if index == 1:
         assert set(order) == {'status', 'side', 'reason'}
         assert order['status'] == 'rejected' and order['side'] == 'buy'
-        assert cash == 250 and btc == 0
-        return {'action': 'buy', 'notional_usdt': '100', 'reason': 'Use available cash'}
+        assert order['reason'] == 'insufficient_usdt'
+        assert usdt == 250 and btc == 0
+        return {'action': 'buy', 'requested_notional_usdt': '100', 'reason': 'Use available USDT'}
     if index == 2:
-        assert set(order) == {'status', 'side', 'price', 'quantity_btc', 'gross_usdt', 'fee_usdt'}
+        assert set(order) == {'status', 'side', 'price', 'quantity_btc', 'gross_notional_usdt', 'fee_usdt'}
         assert order['status'] == 'filled' and order['side'] == 'buy'
         assert Decimal(order['price']) == 9200
         assert Decimal(order['quantity_btc']) == Decimal('0.01086956')
-        assert Decimal(order['gross_usdt']) == Decimal('99.99995200')
+        assert Decimal(order['gross_notional_usdt']) == Decimal('99.99995200')
         assert Decimal(order['fee_usdt']) == Decimal('0.99999952')
-        assert cash == Decimal('149.00004848') and btc == Decimal('0.01086956')
+        assert usdt == Decimal('149.00004848') and btc == Decimal('0.01086956')
     if index == 3:
         assert order is None
         assert seen == [0, 1, 2, 3]
     return {'action': 'hold', 'reason': 'Keep position'}
 ",
     );
-    let output = replay(&strategy, &fixture("candles.json"))
+    let output = backtest(&strategy, &fixture("candles.json"))
         .env("TRELLIS_TEST_ENV", "synthetic")
         .env("PYTHONHASHSEED", "random")
         .env("PYTHONPATH", "trellis-test-imports")
@@ -98,7 +99,7 @@ def on_close(context):
 fn startup_validates_the_interface_and_requires_a_reply() {
     let files = TempFiles::new();
     let path = files.strategy(
-        "TRELLIS_API_VERSION = 2\ndef on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n",
+        "TRELLIS_API_VERSION = 1\ndef on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n",
     );
     assert_failure(&path, &["unsupported TRELLIS_API_VERSION"]);
     let path = files.strategy("STRATEGY_VERSION = 'v1'\ndef on_close(context):\n    pass\n");
@@ -113,7 +114,7 @@ fn rejects_invalid_decisions_and_exceptions_at_the_callback_candle() {
     for (command, diagnostic) in [
         ("return []", "expected a dictionary"),
         (
-            "return {'action': 'buy', 'notional_usdt': 100, 'reason': 'Entry'}",
+            "return {'action': 'buy', 'requested_notional_usdt': 100, 'reason': 'Entry'}",
             "invalid Python strategy decision",
         ),
         (
@@ -132,11 +133,12 @@ fn rejects_invalid_decisions_and_exceptions_at_the_callback_candle() {
 fn action_must_be_a_string_and_match_the_exact_decision_shape() {
     let files = TempFiles::new();
     for decision in [
-        "{'action': 0, 'notional_usdt': '100', 'reason': 'entry'}",
+        "{'action': 'buy', 'notional_usdt': '100', 'reason': 'obsolete field'}",
+        "{'action': 0, 'requested_notional_usdt': '100', 'reason': 'entry'}",
         "{'action': 1, 'quantity_btc': '0.01', 'reason': 'exit'}",
         "{'action': 2, 'reason': 'wait'}",
         "{'action': True, 'reason': 'wait'}",
-        "{'action': 'hold', 'notional_usdt': None, 'reason': 'wait'}",
+        "{'action': 'hold', 'requested_notional_usdt': None, 'reason': 'wait'}",
         "{'action': 'buy', 'quantity_btc': '1', 'reason': 'entry'}",
         "{'action': 'sell', 'quantity_btc': '1', 'extra': 'x', 'reason': 'exit'}",
     ] {
@@ -222,7 +224,7 @@ fn bare_interpreter_skips_path_entries_without_execute_access() {
     .unwrap();
     let strategy =
         files.strategy("def on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n");
-    let output = replay(&strategy, &fixture("candles.json"))
+    let output = backtest(&strategy, &fixture("candles.json"))
         .env("PATH", search_path)
         .output()
         .unwrap();
@@ -235,14 +237,14 @@ fn bare_interpreter_skips_path_entries_without_execute_access() {
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/programmable-replay")
+        .join("../../fixtures/programmable-backtest")
         .join(name)
 }
 
-fn replay(strategy: &Path, candles: &Path) -> Command {
+fn backtest(strategy: &Path, candles: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trellis"));
     command
-        .args(["replay", "--format", "json", "--candles"])
+        .args(["backtest", "--format", "json", "--candles"])
         .arg(candles)
         .arg("--deposits")
         .arg(fixture("deposits.json"))
@@ -265,7 +267,7 @@ fn events(trace: &Value) -> &[Value] {
 }
 
 fn assert_failure(path: &Path, messages: &[&str]) {
-    let output = replay(path, &fixture("candles.json")).output().unwrap();
+    let output = backtest(path, &fixture("candles.json")).output().unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
