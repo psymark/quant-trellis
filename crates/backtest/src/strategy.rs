@@ -1,150 +1,128 @@
 //! The built-ins and validation shared by all strategy decisions.
 
 use rust_decimal::Decimal;
+use serde::Serialize;
 
 use crate::{
-    BacktestError, Builtins, Context, Decision, Strategies, Strategy,
+    BacktestError, Context, Decision, Strategy,
     arithmetic::{check_precision, floor_price_drawdown},
     execution::Order,
     read_decimal,
 };
 
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct BuiltinIdentity {
     pub id: &'static str,
     pub version: &'static str,
 }
 
-const SCHEDULED: BuiltinIdentity = BuiltinIdentity {
-    id: "scheduled",
-    version: "2.0.0",
-};
-const DRAWDOWN: BuiltinIdentity = BuiltinIdentity {
-    id: "drawdown",
-    version: "2.0.0",
-};
-
-pub const BUILTIN_STRATEGIES: [BuiltinIdentity; 2] = [SCHEDULED, DRAWDOWN];
-
-pub(crate) enum Runner<'a> {
-    Scheduled {
-        requested_notional: String,
-        every: usize,
-    },
-    Drawdown {
-        requested_notional: String,
-        threshold: Decimal,
-        peak: Decimal,
-        in_price_drawdown: bool,
-    },
-    Custom {
-        id: &'a str,
-        strategy: &'a mut dyn Strategy,
-    },
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ScheduledSettings {
+    pub requested_notional_usdt: Decimal,
+    pub scheduled_every: usize,
 }
 
-impl<'a> Runner<'a> {
-    pub fn new(strategies: Strategies<'a>) -> Result<Vec<Self>, BacktestError> {
-        match strategies {
-            Strategies::Builtins(settings) => Self::builtins(settings),
-            Strategies::Custom { id, strategy } => {
-                if id.is_empty() {
-                    return Err(BacktestError::InvalidInput(
-                        "strategy id must be nonempty".into(),
-                    ));
-                }
-                Ok(vec![Self::Custom { id, strategy }])
-            }
-        }
-    }
+/// Buy a fixed notional at the first close and every `scheduled_every` candles after it.
+pub struct Scheduled {
+    requested_notional: String,
+    every: usize,
+}
 
-    fn builtins(settings: Builtins) -> Result<Vec<Self>, BacktestError> {
-        for (field, value) in [
-            ("requested_notional_usdt", settings.requested_notional_usdt),
-            (
-                "price_drawdown_threshold",
-                settings.price_drawdown_threshold,
-            ),
-        ] {
-            check_precision(field, value).map_err(BacktestError::InvalidInput)?;
-        }
-        if settings.requested_notional_usdt <= Decimal::ZERO {
-            return Err(BacktestError::InvalidInput(
-                "requested_notional_usdt must be positive".into(),
-            ));
-        }
+impl Scheduled {
+    pub const IDENTITY: BuiltinIdentity = BuiltinIdentity {
+        id: "scheduled",
+        version: "2.0.0",
+    };
+
+    pub fn new(settings: ScheduledSettings) -> Result<Self, BacktestError> {
         if settings.scheduled_every == 0 {
             return Err(BacktestError::InvalidInput(
                 "scheduled_every must be positive".into(),
             ));
         }
-        if !(Decimal::ZERO..=Decimal::ONE).contains(&settings.price_drawdown_threshold) {
+        Ok(Self {
+            requested_notional: requested_notional(settings.requested_notional_usdt)?,
+            every: settings.scheduled_every,
+        })
+    }
+}
+
+impl Strategy for Scheduled {
+    fn on_close(&mut self, context: &Context<'_>) -> Result<Decision, String> {
+        Ok(if context.candle_index.is_multiple_of(self.every) {
+            buy(&self.requested_notional, "Scheduled entry")
+        } else {
+            hold("Between scheduled entries")
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct DrawdownSettings {
+    pub requested_notional_usdt: Decimal,
+    pub price_drawdown_threshold: Decimal,
+}
+
+/// Buy a fixed notional each time the close falls to the threshold below its peak.
+pub struct Drawdown {
+    requested_notional: String,
+    threshold: Decimal,
+    peak: Decimal,
+    was_at_trigger: bool,
+}
+
+impl Drawdown {
+    pub const IDENTITY: BuiltinIdentity = BuiltinIdentity {
+        id: "drawdown",
+        version: "2.0.0",
+    };
+
+    pub fn new(settings: DrawdownSettings) -> Result<Self, BacktestError> {
+        let threshold = settings.price_drawdown_threshold;
+        check_precision("price_drawdown_threshold", threshold)
+            .map_err(BacktestError::InvalidInput)?;
+        if !(Decimal::ZERO..=Decimal::ONE).contains(&threshold) {
             return Err(BacktestError::InvalidInput(
                 "price_drawdown_threshold must be between zero and one".into(),
             ));
         }
-
-        let requested_notional = settings.requested_notional_usdt.to_string();
-        Ok(vec![
-            Self::Scheduled {
-                requested_notional: requested_notional.clone(),
-                every: settings.scheduled_every,
-            },
-            Self::Drawdown {
-                requested_notional,
-                threshold: settings.price_drawdown_threshold,
-                peak: Decimal::ZERO,
-                in_price_drawdown: false,
-            },
-        ])
+        Ok(Self {
+            requested_notional: requested_notional(settings.requested_notional_usdt)?,
+            threshold,
+            peak: Decimal::ZERO,
+            was_at_trigger: false,
+        })
     }
+}
 
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Scheduled { .. } => SCHEDULED.id,
-            Self::Drawdown { .. } => DRAWDOWN.id,
-            Self::Custom { id, .. } => id,
-        }
+impl Strategy for Drawdown {
+    fn on_close(&mut self, context: &Context<'_>) -> Result<Decision, String> {
+        self.peak = self.peak.max(context.candle.close);
+        // With an eight-place threshold, flooring the observed price drawdown
+        // to eight places preserves the exact trigger comparison.
+        let price_drawdown = floor_price_drawdown(self.peak, context.candle.close)
+            .ok_or("decimal arithmetic failed while calculating the observed price drawdown")?;
+        let at_trigger = price_drawdown >= self.threshold;
+        let was_at_trigger = std::mem::replace(&mut self.was_at_trigger, at_trigger);
+        Ok(match (at_trigger, was_at_trigger) {
+            (true, false) => buy(
+                &self.requested_notional,
+                "Close reached the price drawdown trigger",
+            ),
+            (true, true) => hold("Close remains at or below the price drawdown trigger"),
+            (false, _) => hold("Close is above the price drawdown trigger"),
+        })
     }
+}
 
-    pub fn decide(&mut self, context: &Context<'_>) -> Result<Decision, BacktestError> {
-        match self {
-            Self::Scheduled {
-                requested_notional,
-                every,
-            } => Ok(if context.candle_index.is_multiple_of(*every) {
-                buy(requested_notional, "Scheduled entry")
-            } else {
-                hold("Between scheduled entries")
-            }),
-            Self::Drawdown {
-                requested_notional,
-                threshold,
-                peak,
-                in_price_drawdown,
-            } => {
-                *peak = (*peak).max(context.candle.close);
-                // With an eight-place threshold, flooring the observed price drawdown
-                // to eight places preserves the exact trigger comparison.
-                let price_drawdown = floor_price_drawdown(*peak, context.candle.close).ok_or(
-                    BacktestError::Arithmetic("calculating the observed price drawdown"),
-                )?;
-                let at_trigger = price_drawdown >= *threshold;
-                let was_at_trigger = std::mem::replace(in_price_drawdown, at_trigger);
-                Ok(match (at_trigger, was_at_trigger) {
-                    (true, false) => buy(
-                        requested_notional,
-                        "Close reached the price drawdown trigger",
-                    ),
-                    (true, true) => hold("Close remains at or below the price drawdown trigger"),
-                    (false, _) => hold("Close is above the price drawdown trigger"),
-                })
-            }
-            Self::Custom { id, strategy } => strategy
-                .on_close(context)
-                .map_err(|message| decision_error(id, context, &message)),
-        }
+fn requested_notional(value: Decimal) -> Result<String, BacktestError> {
+    check_precision("requested_notional_usdt", value).map_err(BacktestError::InvalidInput)?;
+    if value <= Decimal::ZERO {
+        return Err(BacktestError::InvalidInput(
+            "requested_notional_usdt must be positive".into(),
+        ));
     }
+    Ok(value.to_string())
 }
 
 fn buy(requested_notional: &str, reason: &str) -> Decision {
@@ -209,7 +187,7 @@ pub(crate) fn to_order(
     }
 }
 
-fn decision_error(id: &str, context: &Context<'_>, message: &str) -> BacktestError {
+pub(crate) fn decision_error(id: &str, context: &Context<'_>, message: &str) -> BacktestError {
     BacktestError::InvalidInput(format!(
         "strategy {id:?} at candle {} close ({}): {message}",
         context.candle_index, context.candle.close_time

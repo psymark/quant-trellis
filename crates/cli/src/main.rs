@@ -5,6 +5,7 @@
 )]
 
 mod python;
+mod strategies;
 mod text;
 
 use std::{
@@ -15,12 +16,16 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::{Serialize, de::DeserializeOwned};
 use trellis_backtest::{
-    BUILTIN_STRATEGIES, BacktestError, BacktestInputs, BacktestResult, BuiltinIdentity, Builtins,
-    CandleFile, DepositFile, Strategies, import_binance, read_decimal, sha256,
+    BacktestError, BacktestInputs, BacktestResult, CandleFile, DepositFile, Period,
+    detect_binance_timestamp_unit, import_binance, join_candles, read_decimal, read_period_bound,
+    sha256,
 };
+
+use strategies::{StrategyArgs, StrategyMetadata};
 
 #[derive(Parser)]
 #[command(about = "Backtest offline BTC/USDT strategies")]
@@ -31,7 +36,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Compare two built-ins or run one trusted Python strategy.
+    /// Compare strategies on the same candles and deposits.
     Backtest(BacktestArgs),
     /// Convert local market data to the backtest candle format.
     #[command(subcommand)]
@@ -40,13 +45,15 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Import {
-    /// Read a headerless BTCUSDT Spot kline archive CSV.
+    /// Read headerless BTCUSDT Spot kline archive CSVs.
     BinanceSpot {
-        #[arg(long)]
-        csv: PathBuf,
+        /// One or more CSVs in time order. Each must start where the previous one ends.
+        #[arg(long, required = true, num_args = 1..)]
+        csv: Vec<PathBuf>,
         #[arg(long, value_parser = ["1m", "1h", "1d"])]
         interval: String,
-        #[arg(long, value_parser = ["ms", "us"])]
+        /// Unit of the CSV timestamps. Use auto to detect it for each file.
+        #[arg(long, value_parser = ["ms", "us", "auto"])]
         timestamp_unit: String,
     },
 }
@@ -59,29 +66,22 @@ struct BacktestArgs {
     /// Local USDT deposit JSON.
     #[arg(long)]
     deposits: PathBuf,
-    /// Execute trusted local code with your user privileges.
-    #[arg(long, conflicts_with_all = ["requested_notional_usdt", "scheduled_every", "price_drawdown_threshold"])]
-    strategy: Option<PathBuf>,
-    #[arg(help = "CPython 3.11+ executable (default python3)")]
-    #[arg(long, requires = "strategy")]
-    python: Option<PathBuf>,
+    #[command(flatten)]
+    strategies: StrategyArgs,
+    /// Start at this candle open, a UTC date or RFC 3339 timestamp (default first open).
+    #[arg(long, value_parser = read_period_bound)]
+    from: Option<Timestamp>,
+    /// End at this candle close, which the period excludes (default last close).
+    #[arg(long, value_parser = read_period_bound)]
+    to: Option<Timestamp>,
     /// Fraction of gross notional charged on buys and sells, between 0 and 1 exclusive of 1.
     #[arg(long, default_value = "0.01", value_parser = decimal)]
     fee_rate: Decimal,
-    /// Pre-fee amount per built-in buy (default 100).
-    #[arg(long, value_parser = decimal)]
-    requested_notional_usdt: Option<Decimal>,
-    /// Built-in cadence in candles, starting at the first close (default 7).
-    #[arg(long)]
-    scheduled_every: Option<usize>,
-    /// Fraction below the running peak (default 0.10).
-    #[arg(long, value_parser = decimal)]
-    price_drawdown_threshold: Option<Decimal>,
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
 }
 
-fn decimal(value: &str) -> Result<Decimal, String> {
+pub(crate) fn decimal(value: &str) -> Result<Decimal, String> {
     read_decimal(value, "argument", "value")
 }
 
@@ -111,17 +111,8 @@ struct EngineIdentity {
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
-enum StrategyMetadata {
-    Builtin(BuiltinIdentity),
-    Python(python::Metadata),
-}
-
-#[derive(Serialize)]
 struct Settings {
     fee_rate: Decimal,
-    #[serde(flatten)]
-    builtins: Option<Builtins>,
 }
 
 fn main() -> ExitCode {
@@ -142,9 +133,17 @@ fn run(command: Command) -> Result<(), String> {
             interval,
             timestamp_unit,
         }) => {
-            let candles = import_binance(&read(&csv)?, &interval, &timestamp_unit)
-                .map_err(|e| format!("{}: {e}", csv.display()))?;
-            write_json(&mut out, &candles)
+            let files = csv
+                .iter()
+                .map(|path| {
+                    let name = path.display().to_string();
+                    match import_csv(&read(path)?, &interval, &timestamp_unit) {
+                        Ok(candles) => Ok((name, candles)),
+                        Err(error) => Err(format!("{name}: {error}")),
+                    }
+                })
+                .collect::<Result<_, _>>()?;
+            write_json(&mut out, &join_candles(files)?)
         }
         Command::Backtest(args) => {
             let report = simulate(&args)?;
@@ -158,39 +157,37 @@ fn run(command: Command) -> Result<(), String> {
     .map_err(|error| format!("writing output: {error}"))
 }
 
+fn import_csv(bytes: &[u8], interval: &str, unit: &str) -> Result<CandleFile, String> {
+    let unit = match unit {
+        "auto" => detect_binance_timestamp_unit(bytes)?,
+        unit => unit,
+    };
+    import_binance(bytes, interval, unit)
+}
+
 fn simulate(args: &BacktestArgs) -> Result<Report, String> {
+    let choices = args.strategies.choices()?;
     let (market, candles_sha256) = read_json::<CandleFile>(&args.candles)?;
     let (schedule, deposits_sha256) = read_json::<DepositFile>(&args.deposits)?;
     let fee_rate = args.fee_rate;
+    let period = Period {
+        from: args.from,
+        to: args.to,
+    };
     let inputs =
-        BacktestInputs::new(&market, &schedule, fee_rate).map_err(|error| match error {
+        BacktestInputs::new(&market, &schedule, fee_rate, period).map_err(|error| match error {
             BacktestError::InvalidCandles(_) => format!("{}: {error}", args.candles.display()),
             BacktestError::InvalidDeposits(_) => format!("{}: {error}", args.deposits.display()),
             _ => error.to_string(),
         })?;
-    let run = |strategies| inputs.run(strategies).map_err(|e| e.to_string());
-    let (trace, strategies, builtins) = if let Some(path) = &args.strategy {
-        let python = args.python.as_deref().unwrap_or(Path::new("python3"));
-        let (mut worker, metadata) = python::Worker::start(python, &read(path)?)?;
-        let trace = run(Strategies::Custom {
-            id: &metadata.id,
-            strategy: &mut worker,
-        })?;
-        worker.finish()?;
-        (trace, vec![StrategyMetadata::Python(metadata)], None)
-    } else {
-        let settings = Builtins {
-            requested_notional_usdt: args.requested_notional_usdt.unwrap_or(Decimal::ONE_HUNDRED),
-            scheduled_every: args.scheduled_every.unwrap_or(7),
-            price_drawdown_threshold: args.price_drawdown_threshold.unwrap_or(Decimal::new(10, 2)),
-        };
-        let strategies = BUILTIN_STRATEGIES.map(StrategyMetadata::Builtin);
-        (
-            run(Strategies::Builtins(settings))?,
-            strategies.into(),
-            Some(settings),
-        )
-    };
+    let mut entries = args.strategies.load(&choices)?;
+    let trace = inputs
+        .run(entries.iter_mut().map(strategies::Entry::as_run).collect())
+        .map_err(|error| error.to_string())?;
+    let strategies = entries
+        .into_iter()
+        .map(strategies::Entry::finish)
+        .collect::<Result<_, _>>()?;
     // On Linux the running image remains available even if a rebuild replaced its path.
     let executable = if cfg!(target_os = "linux") && Path::new("/proc/self/exe").exists() {
         PathBuf::from("/proc/self/exe")
@@ -198,9 +195,9 @@ fn simulate(args: &BacktestArgs) -> Result<Report, String> {
         std::env::current_exe().map_err(|e| format!("finding executable: {e}"))?
     };
     Ok(Report {
-        schema: "quant-trellis.backtest.v3",
+        schema: "quant-trellis.backtest.v4",
         trading_pair: "BTC/USDT",
-        settings: Settings { fee_rate, builtins },
+        settings: Settings { fee_rate },
         engine: EngineIdentity {
             version: env!("CARGO_PKG_VERSION"),
             executable_sha256: sha256(&read(&executable)?),

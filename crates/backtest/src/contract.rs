@@ -3,13 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Candle, RejectionReason, input::Record};
 
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Builtins {
-    pub requested_notional_usdt: Decimal,
-    pub scheduled_every: usize,
-    pub price_drawdown_threshold: Decimal,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Context<'a> {
     pub candle_index: usize,
@@ -131,10 +124,9 @@ pub trait Strategy {
     fn on_close(&mut self, context: &Context<'_>) -> Result<Decision, String>;
 }
 
-pub enum Strategies<'a> {
-    Builtins(Builtins),
-    Custom {
-        id: &'a str,
-        strategy: &'a mut dyn Strategy,
-    },
+/// One strategy in a backtest and the name of the portfolio it trades.
+/// Portfolio names must be distinct, since trace events refer to them.
+pub struct StrategyRun<'a> {
+    pub portfolio: &'a str,
+    pub strategy: &'a mut dyn Strategy,
 }

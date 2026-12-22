@@ -12,6 +12,10 @@ A research question together with the strategies, market history, funding schedu
 **Backtest**:
 A historical simulation of one or more strategies under the conditions of an **Experiment**.
 
+**Backtest period**:
+The span of market history a **Backtest** covers, from the opening of its first **Candle** up to but excluding the closing time of its last.
+_Avoid_: Date range, window
+
 **Trace**:
 The ordered record of events in a **Backtest**, linking market observations to decisions and financial events to changes in **Positions**.
 
@@ -108,3 +112,18 @@ The complete record of **Ledger entries** for a **Portfolio**. Summing the entri
 **Equity**:
 The net value of a **Portfolio**, expressed in its **Valuation currency**. In a BTC/USDT spot **Backtest**, final equity is the sum of both **Position values**, with BTC valued at the last closing price.
 _Avoid_: Profit
+
+### Performance
+
+**Time-weighted return**:
+The compounded growth of a **Portfolio** across **Candles**, with the effect of **Deposits** removed. Every **Candle** counts equally, however little the **Portfolio** held at the time.
+
+**Portfolio drawdown**:
+The percentage decline of a **Portfolio** from the highest point of its **Time-weighted return** so far. Measuring it on the return keeps a **Deposit** from hiding a loss.
+_Avoid_: Price drawdown
+
+**Average buy price**:
+The USDT spent on buys divided by the BTC bought, before **Fees**. Sales do not change it.
+
+**Cash share**:
+The part of **Equity** held in the **Valuation currency** rather than invested.

@@ -17,7 +17,7 @@ use rust_decimal_macros::dec;
 
 use super::{
     DECIMAL_PLACES, DecimalProduct, add_exact, floor_btc_quantity, floor_price_drawdown,
-    format_eight_places, has_precision, round_usdt,
+    format_eight_places, has_precision, round_quotient, round_usdt,
 };
 
 const CASES: usize = 20_000;
@@ -189,6 +189,37 @@ fn floor_btc_quantity_matches_the_reference() {
             floor_btc_quantity(requested_notional, open),
             expected,
             "floor_btc_quantity({requested_notional}, {open})"
+        );
+    }
+}
+
+#[test]
+fn round_quotient_matches_the_reference() {
+    // Exactly half of the last place rounds up, and just under half does not.
+    assert_eq!(
+        round_quotient(dec!(0.00000001), dec!(2)),
+        Some(dec!(0.00000001))
+    );
+    assert_eq!(
+        round_quotient(dec!(0.00000001), dec!(2.1)),
+        Some(Decimal::ZERO)
+    );
+    let mut values = Values::new(7);
+    for _ in 0..CASES {
+        let (numerator, denominator) = (values.decimal(DECIMAL_PLACES), values.decimal(28));
+        if add_exact(numerator, numerator).is_none() || denominator.is_zero() {
+            continue;
+        }
+        let dividend = mantissa(numerator) * ten(denominator.scale() + DECIMAL_PLACES);
+        let divisor = mantissa(denominator) * ten(numerator.scale());
+        let mut units = &dividend / &divisor;
+        if (dividend % &divisor) * 2 >= divisor {
+            units += 1;
+        }
+        assert_eq!(
+            round_quotient(numerator, denominator),
+            fit(units, DECIMAL_PLACES),
+            "round_quotient({numerator}, {denominator})"
         );
     }
 }

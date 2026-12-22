@@ -76,7 +76,7 @@ fn builtins_match_both_formats() {
         let json = output(backtest(name).args(["--format", "json"]));
         let report: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(report["engine"]["executable_sha256"], digest);
-        assert_eq!(report["schema"], "quant-trellis.backtest.v3");
+        assert_eq!(report["schema"], "quant-trellis.backtest.v4");
         golden(
             &dir.join("expected.json"),
             &json.replace(&digest, "<executable_sha256>"),
@@ -126,9 +126,19 @@ fn settings_and_modes() {
         "50",
     ])))
     .unwrap();
+    assert_eq!(report["settings"], json!({"fee_rate":"0"}));
     assert_eq!(
-        report["settings"],
-        json!({"fee_rate":"0","scheduled_every":2,"price_drawdown_threshold":"1","requested_notional_usdt":"50"})
+        report["strategies"],
+        json!([
+            {
+                "portfolio":"scheduled", "id":"scheduled", "version":"2.0.0",
+                "settings":{"requested_notional_usdt":"50","scheduled_every":2}
+            },
+            {
+                "portfolio":"drawdown", "id":"drawdown", "version":"2.0.0",
+                "settings":{"requested_notional_usdt":"50","price_drawdown_threshold":"1"}
+            }
+        ])
     );
     assert_eq!(
         report["portfolios"][0]["summary"]["equity_usdt"],
@@ -144,6 +154,11 @@ fn settings_and_modes() {
         &["--strategy", "unused", "--scheduled-every", "7"],
         &["--strategy", "unused", "--price-drawdown-threshold", "0.10"],
         &["--strategy", "unused", "--requested-notional-usdt", "100"],
+        &["--strategy", "builtin:unknown"],
+        &["--strategy", "builtin:drawdown", "--scheduled-every", "7"],
+        &["--strategy", "builtin:scheduled", "--python", "python3"],
+        &["--from", "2026-01-01T12:00:00Z"],
+        &["--from", "2026-01-03", "--to", "2026-01-02"],
     ] {
         let run = backtest("walkthrough").args(args).output().unwrap();
         assert!(
@@ -212,12 +227,101 @@ fn import_can_feed_backtest() {
 }
 
 #[test]
+fn import_joins_csvs_across_the_change_of_timestamp_unit() {
+    let dir = std::env::temp_dir().join(format!("trellis-join-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let files = [
+        (
+            "2024-12.csv",
+            "1735603200000,10000,11000,8900,9000,1,1735689599999,0,1,0,0,0\n",
+        ),
+        (
+            "2025-01.csv",
+            "1735689600000000,9000,11000,8900,9500,1,1735775999999999,0,1,0,0,0\n",
+        ),
+    ];
+    for (name, content) in files {
+        fs::write(dir.join(name), content).unwrap();
+    }
+    let import = |names: [&str; 2]| {
+        Command::new(BIN)
+            .current_dir(&dir)
+            .args(["import-candles", "binance-spot", "--interval", "1d"])
+            .args(["--timestamp-unit", "auto", "--csv"])
+            .args(names)
+            .output()
+            .unwrap()
+    };
+    let joined = import(["2024-12.csv", "2025-01.csv"]);
+    let reversed = import(["2025-01.csv", "2024-12.csv"]);
+    fs::remove_dir_all(&dir).unwrap();
+    let market: Value = serde_json::from_slice(&joined.stdout).unwrap();
+    assert_eq!(market["candles"].as_array().unwrap().len(), 2);
+    assert_eq!(market["source"]["parts"][0]["timestamp_unit"], "ms");
+    assert_eq!(market["source"]["parts"][1]["timestamp_unit"], "us");
+    assert!(!reversed.status.success() && reversed.stdout.is_empty());
+    let error = String::from_utf8_lossy(&reversed.stderr);
+    assert!(
+        error.contains("2024-12.csv opens at") && error.contains("2025-01.csv closes at"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_period_limits_the_comparison() {
+    let report: Value = serde_json::from_str(&output(backtest("walkthrough").args([
+        "--from",
+        "2026-01-02",
+        "--format",
+        "json",
+    ])))
+    .unwrap();
+    assert_eq!(
+        report["period"],
+        json!({"from":"2026-01-02T00:00:00Z","to":"2026-01-04T00:00:00Z","deposits_outside":1})
+    );
+    assert_eq!(report["events"][0]["candle"], "B");
+}
+
+#[test]
 fn programmable_workflow() {
     let status = Command::new("python3")
         .args(["-I", "tests/acceptance.py", BIN])
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn dca_examples_differ_only_in_the_cash_they_hold_back() {
+    let example = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name)
+    };
+    let report: Value = serde_json::from_str(&output(
+        backtest("walkthrough")
+            .args(["--format", "json", "--strategy"])
+            .arg(example("plain_dca.py"))
+            .arg("--strategy")
+            .arg(example("dip_reserve_dca.py")),
+    ))
+    .unwrap();
+    let requested: Vec<_> = report["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["action"] == "buy")
+        .map(|event| (&event["portfolio"], &event["requested_notional_usdt"]))
+        .collect();
+    // 110 / 1.01 and half of it, rounded down to whole cents.
+    assert_eq!(
+        requested,
+        [
+            (&json!("plain-dca"), &json!("108.91")),
+            (&json!("dip-reserve-dca"), &json!("54.45"))
+        ]
+    );
 }
 
 #[test]

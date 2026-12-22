@@ -8,7 +8,10 @@
 use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use trellis_backtest::{CandleFile, Context, DepositFile, Positions, import_binance, sha256};
+use trellis_backtest::{
+    CandleFile, Context, DepositFile, Positions, detect_binance_timestamp_unit, import_binance,
+    join_candles, read_period_bound, sha256,
+};
 
 const CANDLES: &str = include_str!("../../../fixtures/programmable-backtest/candles.json");
 const DEPOSITS: &str = include_str!("../../../fixtures/programmable-backtest/deposits.json");
@@ -369,4 +372,71 @@ fn deposits_must_still_have_a_four_digit_year_after_utc_conversion() {
         .unwrap()
         .validate(final_close)
         .unwrap();
+}
+
+#[test]
+fn joined_imports_must_be_adjacent_and_keep_each_source() {
+    let import = |bytes: &[u8]| {
+        let unit = detect_binance_timestamp_unit(bytes).unwrap();
+        (unit.to_owned(), import_binance(bytes, "1d", unit).unwrap())
+    };
+    // The archives change from milliseconds to microseconds between these files.
+    let joined = join_candles(vec![import(BINANCE_MS), import(BINANCE_US)]).unwrap();
+    let normalized = serde_json::to_value(joined).unwrap();
+    assert_eq!(
+        normalized["source"],
+        json!({
+            "kind": "binance_spot_csv",
+            "parts": [
+                {"csv_sha256": sha256(BINANCE_MS), "timestamp_unit": "ms"},
+                {"csv_sha256": sha256(BINANCE_US), "timestamp_unit": "us"}
+            ]
+        })
+    );
+    let reread: CandleFile = serde_json::from_value(normalized.clone()).unwrap();
+    assert_eq!(reread.candles.len(), 2);
+    reread.validate().unwrap();
+
+    let mut invalid = normalized;
+    invalid["source"]["parts"][1]["csv_sha256"] = json!("abc");
+    let invalid: CandleFile = serde_json::from_value(invalid).unwrap();
+    let error = invalid.validate().unwrap_err().to_string();
+    assert!(error.contains("source.parts[1].csv_sha256"), "{error}");
+
+    for files in [
+        vec![import(BINANCE_US), import(BINANCE_MS)],
+        vec![import(BINANCE_MS), import(BINANCE_MS)],
+    ] {
+        let error = join_candles(files).unwrap_err();
+        assert!(error.contains("adjacent files in time order"), "{error}");
+    }
+    assert!(detect_binance_timestamp_unit(b"open_time,open\n").is_err());
+    assert_eq!(
+        detect_binance_timestamp_unit(b"").unwrap_err(),
+        "CSV is empty"
+    );
+}
+
+#[test]
+fn period_bounds_are_utc_dates_or_timestamps() {
+    for value in [
+        "2025-01-01",
+        "2025-01-01T00:00:00Z",
+        "2025-01-01T02:00:00+02:00",
+    ] {
+        assert_eq!(
+            read_period_bound(value).unwrap(),
+            "2025-01-01T00:00:00Z".parse().unwrap()
+        );
+    }
+    for value in [
+        "",
+        "2025",
+        "2025-13-01",
+        "01/01/2025",
+        "2025-01-01T00:00:00",
+    ] {
+        let error = read_period_bound(value).unwrap_err();
+        assert!(error.contains("YYYY-MM-DD"), "{value:?}: {error}");
+    }
 }

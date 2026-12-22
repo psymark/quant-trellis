@@ -235,6 +235,148 @@ fn bare_interpreter_skips_path_entries_without_execute_access() {
     );
 }
 
+/// Two revisions of one strategy, and a built-in, each trade as they would alone.
+#[test]
+fn compares_python_strategies_that_share_an_id() {
+    let revision = |notional: &str| {
+        format!(
+            r"
+bought = False
+def on_close(context):
+    global bought
+    if bought:
+        return {{'action': 'hold', 'reason': 'Bought'}}
+    bought = True
+    return {{'action': 'buy', 'requested_notional_usdt': '{notional}', 'reason': 'Enter'}}
+"
+        )
+    };
+    let files = [TempFiles::new(), TempFiles::new()];
+    let small = files[0].strategy(&revision("50"));
+    let large = files[1].strategy(&revision("100"));
+    let candles = fixture("candles.json");
+    let compare = || {
+        backtest(&small, &candles)
+            .arg("--strategy")
+            .arg(&large)
+            .args(["--strategy", "builtin:scheduled"])
+            .output()
+            .unwrap()
+    };
+    let output = compare();
+    assert_eq!(output.stdout, compare().stdout);
+    let compared = parse(&output);
+    let names = |list: &str| {
+        compared[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["portfolio"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected = ["context-test#1", "context-test#2", "scheduled"];
+    assert_eq!(names("strategies"), expected);
+    assert_eq!(names("portfolios"), expected);
+    assert_ne!(
+        compared["strategies"][0]["source_sha256"],
+        compared["strategies"][1]["source_sha256"]
+    );
+    for (index, strategy) in [small, large].iter().enumerate() {
+        let alone = parse(&backtest(strategy, &candles).output().unwrap());
+        assert_eq!(alone["portfolios"][0]["portfolio"], "context-test");
+        for part in ["summary", "performance"] {
+            assert_eq!(
+                compared["portfolios"][index][part],
+                alone["portfolios"][0][part]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_id_that_matches_a_numbered_portfolio_is_explained() {
+    let hold = "def on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n";
+    let files = [TempFiles::new(), TempFiles::new()];
+    let shared = files[0].strategy(hold);
+    let numbered = files[1].strategy(&format!("STRATEGY_ID = 'context-test#1'\n{hold}"));
+    let output = backtest(&shared, &fixture("candles.json"))
+        .arg("--strategy")
+        .arg(&shared)
+        .arg("--strategy")
+        .arg(&numbered)
+        .output()
+        .unwrap();
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(r#"strategy IDs "context-test" and "context-test#1""#),
+        "{stderr}"
+    );
+}
+
+/// Each buy spends as much as the next deposit adds, so cash alone looks unchanged.
+#[test]
+fn the_dip_reserve_example_invests_deposits_on_consecutive_candles() {
+    let files = TempFiles::new();
+    let mut candles: Value =
+        serde_json::from_slice(&fs::read(fixture("candles.json")).unwrap()).unwrap();
+    let mut deposits: Value =
+        serde_json::from_slice(&fs::read(fixture("deposits.json")).unwrap()).unwrap();
+    let mut schedule = Vec::new();
+    for (candle, price) in candles["candles"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["10000", "6000", "6000", "6000"])
+    {
+        for field in ["open", "high", "low", "close"] {
+            candle[field] = price.into();
+        }
+        let time = &candle["close_time"];
+        schedule.push(serde_json::json!({"id": time, "time": time, "amount": "100"}));
+    }
+    deposits["deposits"] = schedule.into();
+    let paths = ["candles.json", "deposits.json"].map(|name| files.directory.join(name));
+    fs::write(&paths[0], candles.to_string()).unwrap();
+    fs::write(&paths[1], deposits.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_trellis"))
+        .args(["backtest", "--format", "json", "--fee-rate", "0"])
+        .arg("--candles")
+        .arg(&paths[0])
+        .arg("--deposits")
+        .arg(&paths[1])
+        .arg("--strategy")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dip_reserve_dca.py"))
+        .output()
+        .unwrap();
+    let requested: Vec<_> = events(&parse(&output))
+        .iter()
+        .filter(|event| event["kind"] == "decision")
+        .map(|event| event["requested_notional_usdt"].clone())
+        .collect();
+    // Half of the first deposit, then the reserve and every later deposit.
+    assert_eq!(requested, ["50.00", "150.00", "100.00", "100.00"]);
+}
+
+#[test]
+fn a_failing_strategy_is_named_and_prevents_the_comparison() {
+    let files = [TempFiles::new(), TempFiles::new()];
+    let hold = "def on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n";
+    let good = files[0].strategy(hold);
+    let bad = files[1].strategy("def on_close(context):\n    raise ValueError('broken')\n");
+    let output = backtest(&good, &fixture("candles.json"))
+        .arg("--strategy")
+        .arg(&bad)
+        .output()
+        .unwrap();
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("context-test#2") && stderr.contains("broken"),
+        "{stderr}"
+    );
+}
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/programmable-backtest")

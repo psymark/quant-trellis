@@ -5,9 +5,14 @@ use std::{
 };
 
 use rust_decimal::Decimal;
-use trellis_backtest::{Decision, EventId, EventKind, PortfolioSummary, format_eight_places};
+use trellis_backtest::{
+    Decision, EventId, EventKind, Performance, PortfolioSummary, format_eight_places,
+};
 
-use crate::{Report, StrategyMetadata};
+use crate::{
+    Report,
+    strategies::{Details, StrategyMetadata},
+};
 
 pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
     writeln!(
@@ -15,24 +20,15 @@ pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
         "{} | {} | next-open fills",
         report.trading_pair, report.schema
     )?;
-    let fee = report.settings.fee_rate;
-    if let Some(settings) = report.settings.builtins {
-        writeln!(
-            out,
-            "Settings requested_notional_usdt={} price_drawdown_threshold={} fee_rate={fee} scheduled_every={}",
-            settings.requested_notional_usdt,
-            settings.price_drawdown_threshold,
-            settings.scheduled_every
-        )?;
-    } else {
-        writeln!(out, "Settings fee_rate={fee}")?;
-    }
+    writeln!(out, "Settings fee_rate={}", report.settings.fee_rate)?;
+    let period = report.trace.period;
+    writeln!(
+        out,
+        "Period from={} to={} deposits_outside={}",
+        period.from, period.to, period.deposits_outside
+    )?;
     for strategy in &report.strategies {
-        let (id, version) = match strategy {
-            StrategyMetadata::Builtin(info) => (info.id, info.version),
-            StrategyMetadata::Python(info) => (info.id.as_str(), info.version.as_str()),
-        };
-        writeln!(out, "Strategy {} v{version}", serde_json::to_string(id)?)?;
+        write_strategy(out, strategy)?;
     }
     writeln!(out)?;
     for event in &report.trace.events {
@@ -45,8 +41,13 @@ pub fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
     }
     writeln!(out, "\nFinal positions")?;
     for portfolio in &report.trace.portfolios {
-        serde_json::to_writer(&mut *out, &portfolio.strategy_id)?;
+        serde_json::to_writer(&mut *out, &portfolio.portfolio)?;
         write_summary(out, &portfolio.summary)?;
+    }
+    writeln!(out, "\nPerformance")?;
+    for portfolio in &report.trace.portfolios {
+        serde_json::to_writer(&mut *out, &portfolio.portfolio)?;
+        write_performance(out, &portfolio.performance)?;
     }
     Ok(())
 }
@@ -66,6 +67,44 @@ fn field(value: &str) -> io::Result<Cow<'_, str>> {
     } else {
         Ok(Cow::Owned(serde_json::to_string(value)?))
     }
+}
+
+fn write_strategy(out: &mut impl Write, strategy: &StrategyMetadata) -> io::Result<()> {
+    write!(
+        out,
+        "Strategy {}",
+        serde_json::to_string(&strategy.portfolio)?
+    )?;
+    if strategy.portfolio != strategy.id {
+        write!(out, " id={}", serde_json::to_string(&strategy.id)?)?;
+    }
+    write!(out, " v{}", strategy.version)?;
+    match &strategy.details {
+        Details::Scheduled { settings } => write!(
+            out,
+            " requested_notional_usdt={} scheduled_every={}",
+            settings.requested_notional_usdt, settings.scheduled_every
+        )?,
+        Details::Drawdown { settings } => write!(
+            out,
+            " requested_notional_usdt={} price_drawdown_threshold={}",
+            settings.requested_notional_usdt, settings.price_drawdown_threshold
+        )?,
+        Details::Python(_) => {}
+    }
+    writeln!(out)
+}
+
+fn write_performance(out: &mut impl Write, performance: &Performance) -> io::Result<()> {
+    let measured = |value: Option<Decimal>| value.map_or_else(|| Ok("none".into()), amount);
+    writeln!(
+        out,
+        " time_weighted_return={} max_portfolio_drawdown={} average_buy_price_usdt={} average_cash_share={}",
+        measured(performance.time_weighted_return)?,
+        measured(performance.max_portfolio_drawdown)?,
+        measured(performance.average_buy_price_usdt)?,
+        measured(performance.average_cash_share)?
+    )
 }
 
 fn write_summary(out: &mut impl Write, summary: &PortfolioSummary) -> io::Result<()> {
