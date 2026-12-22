@@ -18,6 +18,11 @@ def on_close(context):
     usdt = Decimal(context["portfolio"]["position_usdt"])
     fee_rate = Decimal(context["fee_rate"])
 
+    # Cash that is not explained by the last buy came from a deposit.
+    order = context["previous_order"]
+    if order and order["status"] == "filled":
+        previous_usdt -= Decimal(order["gross_notional_usdt"]) + Decimal(order["fee_usdt"])
+
     peak = max(peak, close)
     deposited = usdt > previous_usdt
     previous_usdt = usdt

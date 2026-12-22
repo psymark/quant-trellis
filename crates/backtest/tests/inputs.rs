@@ -378,7 +378,7 @@ fn deposits_must_still_have_a_four_digit_year_after_utc_conversion() {
 fn joined_imports_must_be_adjacent_and_keep_each_source() {
     let import = |bytes: &[u8]| {
         let unit = detect_binance_timestamp_unit(bytes).unwrap();
-        import_binance(bytes, "1d", unit).unwrap()
+        (unit.to_owned(), import_binance(bytes, "1d", unit).unwrap())
     };
     // The archives change from milliseconds to microseconds between these files.
     let joined = join_candles(vec![import(BINANCE_MS), import(BINANCE_US)]).unwrap();
@@ -411,6 +411,10 @@ fn joined_imports_must_be_adjacent_and_keep_each_source() {
         assert!(error.contains("adjacent files in time order"), "{error}");
     }
     assert!(detect_binance_timestamp_unit(b"open_time,open\n").is_err());
+    assert_eq!(
+        detect_binance_timestamp_unit(b"").unwrap_err(),
+        "CSV is empty"
+    );
 }
 
 #[test]
@@ -432,6 +436,7 @@ fn period_bounds_are_utc_dates_or_timestamps() {
         "01/01/2025",
         "2025-01-01T00:00:00",
     ] {
-        assert!(read_period_bound(value).is_err(), "{value:?}");
+        let error = read_period_bound(value).unwrap_err();
+        assert!(error.contains("YYYY-MM-DD"), "{value:?}: {error}");
     }
 }

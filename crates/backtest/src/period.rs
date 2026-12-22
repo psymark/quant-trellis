@@ -79,4 +79,5 @@ pub fn read_period_bound(value: &str) -> Result<Timestamp, String> {
     let midnight = format!("{value}T00:00:00Z");
     let text = if value.len() == 10 { &midnight } else { value };
     read_timestamp(text, "backtest period", "bound")
+        .map_err(|_| "expected a UTC date as YYYY-MM-DD or an RFC 3339 timestamp".into())
 }

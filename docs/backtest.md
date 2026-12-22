@@ -35,7 +35,7 @@ A portfolio takes the `STRATEGY_ID` of its strategy. When strategies share an ID
 
 `--from` and `--to` take a UTC date or an RFC 3339 timestamp and must match a candle open and a candle close. `--to` is exclusive, so `--from 2022-01-01 --to 2023-01-01` covers 2022. Without a bound, the period extends to that end of the candles.
 
-A requested bound leaves out the deposits beyond it, and `deposits_outside` counts them. A deposit exactly at `--to` belongs to the next period. Without `--from`, deposits before the first open still count. Without `--to`, a deposit after the final close is an error. Strategies see only candles inside the period, starting at index 0, so an indicator has to warm up within it.
+A requested bound leaves out the deposits beyond it, and `deposits_outside` counts them. A deposit exactly at `--to` belongs to the next period, even when `--to` is the final close, where omitting it would credit the deposit. Without `--from`, deposits before the first open still count. Without `--to`, a deposit after the final close is an error. Strategies see only candles inside the period, starting at index 0, so an indicator has to warm up within it.
 
 ### Read the performance
 

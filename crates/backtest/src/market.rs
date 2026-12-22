@@ -356,6 +356,9 @@ pub fn import_binance(bytes: &[u8], interval: &str, unit: &str) -> Result<Candle
 /// have been above it since 1973.
 pub fn detect_binance_timestamp_unit(bytes: &[u8]) -> Result<&'static str, String> {
     const FIRST_MICROSECOND_VALUE: i64 = 100_000_000_000_000;
+    if bytes.is_empty() {
+        return Err("CSV is empty".into());
+    }
     let digits = bytes.split(|byte| *byte == b',').next().unwrap_or_default();
     let open_time = std::str::from_utf8(digits)
         .ok()
@@ -368,27 +371,28 @@ pub fn detect_binance_timestamp_unit(bytes: &[u8]) -> Result<&'static str, Strin
     })
 }
 
-/// Join imported files given in time order. The first candle of each must open
+/// Join imported files given in time order, each with a name for errors. The first candle of each must open
 /// when the last candle of the one before it closes.
-pub fn join_candles(files: Vec<CandleFile>) -> Result<CandleFile, String> {
+pub fn join_candles(files: Vec<(String, CandleFile)>) -> Result<CandleFile, String> {
     let mut files = files.into_iter();
-    let mut joined = files.next().ok_or("no candle files to join")?;
+    let (mut previous_name, mut joined) = files.next().ok_or("no candle files to join")?;
     if files.len() == 0 {
         return Ok(joined);
     }
     joined.source.parts = vec![source_part(&mut joined.source)?];
-    for mut file in files {
+    for (name, mut file) in files {
         let (previous, next) = (joined.candles.last(), file.candles.first());
         if let (Some(previous), Some(next)) = (previous, next)
             && previous.close_time != next.open_time
         {
             return Err(format!(
-                "candles closing at {} are followed by a file opening at {}, expected adjacent files in time order",
-                previous.close_time, next.open_time
+                "{name} opens at {} but {previous_name} closes at {}, expected adjacent files in time order",
+                next.open_time, previous.close_time
             ));
         }
         joined.source.parts.push(source_part(&mut file.source)?);
         joined.candles.append(&mut file.candles);
+        previous_name = name;
     }
     joined.validate().map_err(|error| error.to_string())?;
     Ok(joined)

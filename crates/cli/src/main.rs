@@ -136,8 +136,11 @@ fn run(command: Command) -> Result<(), String> {
             let files = csv
                 .iter()
                 .map(|path| {
-                    import_csv(&read(path)?, &interval, &timestamp_unit)
-                        .map_err(|error| format!("{}: {error}", path.display()))
+                    let name = path.display().to_string();
+                    match import_csv(&read(path)?, &interval, &timestamp_unit) {
+                        Ok(candles) => Ok((name, candles)),
+                        Err(error) => Err(format!("{name}: {error}")),
+                    }
                 })
                 .collect::<Result<_, _>>()?;
             write_json(&mut out, &join_candles(files)?)

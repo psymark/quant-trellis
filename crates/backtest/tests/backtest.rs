@@ -739,6 +739,21 @@ fn a_deposit_is_not_a_gain_and_does_not_hide_a_loss() {
 }
 
 #[test]
+fn a_loss_after_a_deposit_is_a_drawdown_even_when_equity_rises() {
+    let (market, mut schedule) = walkthrough();
+    // Equity goes 110, then 1110 with the deposit, then 1099 after the fall in B.
+    schedule.deposits.push(trellis_backtest::Deposit {
+        id: "early".into(),
+        time: market.candles[0].close_time,
+        amount: dec!(1000),
+    });
+    let result = builtins(&market, &schedule, dec!(0.01)).unwrap();
+    let performance = result.portfolios[0].performance;
+    // 1 - 1099 / 1110
+    assert_eq!(performance.max_portfolio_drawdown, Some(dec!(0.00990991)));
+}
+
+#[test]
 fn unfunded_portfolios_have_no_performance() {
     let (market, mut schedule) = walkthrough();
     schedule.deposits[0].time = market.candles[2].close_time;

@@ -127,6 +127,7 @@ impl StrategyArgs {
                 *number = number.saturating_sub(1);
             }
         }
+        check_names(&entries)?;
         Ok(entries)
     }
 
@@ -172,6 +173,20 @@ impl StrategyArgs {
             }
         }
     }
+}
+
+/// An author can choose an ID that looks like a numbered one.
+fn check_names(entries: &[Entry]) -> Result<(), String> {
+    let mut ids = BTreeMap::new();
+    for Entry { metadata, .. } in entries {
+        if let Some(other) = ids.insert(&metadata.portfolio, &metadata.id) {
+            return Err(format!(
+                "strategy IDs {other:?} and {:?} both need the portfolio name {:?}, change one STRATEGY_ID",
+                metadata.id, metadata.portfolio
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl From<BuiltinIdentity> for Identity {

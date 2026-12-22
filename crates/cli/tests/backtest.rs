@@ -260,7 +260,11 @@ fn import_joins_csvs_across_the_change_of_timestamp_unit() {
     assert_eq!(market["source"]["parts"][0]["timestamp_unit"], "ms");
     assert_eq!(market["source"]["parts"][1]["timestamp_unit"], "us");
     assert!(!reversed.status.success() && reversed.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&reversed.stderr).contains("adjacent files"));
+    let error = String::from_utf8_lossy(&reversed.stderr);
+    assert!(
+        error.contains("2024-12.csv opens at") && error.contains("2025-01.csv closes at"),
+        "{error}"
+    );
 }
 
 #[test]
