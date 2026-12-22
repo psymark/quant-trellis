@@ -11,7 +11,8 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde_json::{Value, json};
 use trellis_backtest::{
-    BacktestError, Builtins, CandleFile, Context, Decision, DepositFile, Strategies, Strategy,
+    BacktestError, BacktestInputs, BacktestResult, CandleFile, Context, Decision, DepositFile,
+    Drawdown, DrawdownSettings, Period, Scheduled, ScheduledSettings, Strategy, StrategyRun,
     backtest,
 };
 
@@ -72,10 +73,10 @@ fn scripted<const N: usize>(
         market,
         schedule,
         fee_rate,
-        Strategies::Custom {
-            id: "scripted",
+        vec![StrategyRun {
+            portfolio: "scripted",
             strategy: &mut script,
-        },
+        }],
     )
     .unwrap();
     assert!(script.decisions.is_empty());
@@ -185,7 +186,7 @@ fn worked_strategy_reconciles_fills_and_ledger_entries_to_the_final_summary() {
     assert_eq!(
         result["portfolios"][0],
         json!({
-            "strategy_id": "scripted",
+            "portfolio": "scripted",
             "summary": {
                 "position_usdt": "146.02002424",
                 "position_btc": "0.01143478",
@@ -193,6 +194,13 @@ fn worked_strategy_reconciles_fills_and_ledger_entries_to_the_final_summary() {
                 "equity_usdt": "271.80260424",
                 "total_deposited_usdt": "250.00000000",
                 "total_fees_usdt": "1.97999976"
+            },
+            // The deposit arrives at the first close, so three candles are funded.
+            "performance": {
+                "time_weighted_return": "0.08721042",
+                "max_portfolio_drawdown": "0.04400000",
+                "average_buy_price_usdt": "9718.30994676",
+                "average_cash_share": "0.50926980"
             }
         })
     );
@@ -453,34 +461,61 @@ fn deposits_are_credited_in_time_and_file_order_before_close_and_open() {
     assert_eq!(contexts[3]["portfolio"]["position_usdt"], "14");
 }
 
-fn builtin_settings() -> Builtins {
-    Builtins {
-        requested_notional_usdt: dec!(100),
-        scheduled_every: 7,
-        price_drawdown_threshold: dec!(0.10),
-    }
+const SCHEDULED: ScheduledSettings = ScheduledSettings {
+    requested_notional_usdt: dec!(100),
+    scheduled_every: 7,
+};
+const DRAWDOWN: DrawdownSettings = DrawdownSettings {
+    requested_notional_usdt: dec!(100),
+    price_drawdown_threshold: dec!(0.10),
+};
+
+fn run_builtins(inputs: &BacktestInputs<'_>) -> Result<BacktestResult, BacktestError> {
+    inputs.run(vec![
+        StrategyRun {
+            portfolio: "scheduled",
+            strategy: &mut Scheduled::new(SCHEDULED).unwrap(),
+        },
+        StrategyRun {
+            portfolio: "drawdown",
+            strategy: &mut Drawdown::new(DRAWDOWN).unwrap(),
+        },
+    ])
+}
+
+fn builtins(
+    market: &CandleFile,
+    schedule: &DepositFile,
+    fee_rate: Decimal,
+) -> Result<BacktestResult, BacktestError> {
+    run_builtins(&BacktestInputs::new(
+        market,
+        schedule,
+        fee_rate,
+        Period::default(),
+    )?)
+}
+
+fn walkthrough() -> (CandleFile, DepositFile) {
+    let market = include_str!("../../../fixtures/walkthrough/candles.json");
+    let schedule = include_str!("../../../fixtures/walkthrough/deposits.json");
+    (
+        serde_json::from_str(market).unwrap(),
+        serde_json::from_str(schedule).unwrap(),
+    )
 }
 
 #[test]
 fn both_builtins_reconcile_walkthrough_equity() {
-    let market =
-        serde_json::from_str(include_str!("../../../fixtures/walkthrough/candles.json")).unwrap();
-    let schedule =
-        serde_json::from_str(include_str!("../../../fixtures/walkthrough/deposits.json")).unwrap();
-    let result = backtest(
-        &market,
-        &schedule,
-        dec!(0.01),
-        Strategies::Builtins(builtin_settings()),
-    )
-    .unwrap();
+    let (market, schedule) = walkthrough();
+    let result = builtins(&market, &schedule, dec!(0.01)).unwrap();
     let result = serde_json::to_value(result).unwrap();
-    assert_eq!(result["portfolios"][0]["strategy_id"], "scheduled");
+    assert_eq!(result["portfolios"][0]["portfolio"], "scheduled");
     assert_eq!(
         result["portfolios"][0]["summary"]["equity_usdt"],
         "129.00000000"
     );
-    assert_eq!(result["portfolios"][1]["strategy_id"], "drawdown");
+    assert_eq!(result["portfolios"][1]["portfolio"], "drawdown");
     assert_eq!(
         result["portfolios"][1]["summary"]["equity_usdt"],
         "139.43476848"
@@ -514,13 +549,7 @@ fn a_drawdown_rejection_consumes_the_crossing_and_deposits_do_not_trigger_schedu
     );
     let market = serde_json::from_value(source).unwrap();
     schedule.deposits[0].time = "2026-02-04T12:00:00Z".parse().unwrap();
-    let result = backtest(
-        &market,
-        &schedule,
-        dec!(0.01),
-        Strategies::Builtins(builtin_settings()),
-    )
-    .unwrap();
+    let result = builtins(&market, &schedule, dec!(0.01)).unwrap();
     let result = serde_json::to_value(result).unwrap();
     let decisions = events(&result, "decision");
     let actions = |id| {
@@ -588,10 +617,10 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
             &market,
             &schedule,
             dec!(0.01),
-            Strategies::Custom {
-                id: "test",
+            vec![StrategyRun {
+                portfolio: "test",
                 strategy: &mut script,
-            },
+            }],
         )
         .unwrap_err();
         assert!(matches!(error, BacktestError::InvalidInput(_)));
@@ -608,47 +637,37 @@ fn invalid_strategy_decisions_name_the_candle_and_invalid_field() {
 fn invalid_settings_and_inexact_positions_fail_the_run() {
     let (market, mut schedule) = fixture();
     for fee in [dec!(-0.01), dec!(1), dec!(0.000000001)] {
-        let error = backtest(
-            &market,
-            &schedule,
-            fee,
-            Strategies::Builtins(builtin_settings()),
-        )
-        .unwrap_err();
+        let error = builtins(&market, &schedule, fee).unwrap_err();
         assert!(matches!(error, BacktestError::InvalidInput(_)));
         assert!(error.to_string().contains("fee_rate"));
     }
 
-    for (settings, field) in [
+    let scheduled = |settings| Scheduled::new(settings).err();
+    let drawdown = |settings| Drawdown::new(settings).err();
+    for (error, field) in [
         (
-            Builtins {
+            scheduled(ScheduledSettings {
                 scheduled_every: 0,
-                ..builtin_settings()
-            },
+                ..SCHEDULED
+            }),
             "scheduled_every",
         ),
         (
-            Builtins {
+            scheduled(ScheduledSettings {
                 requested_notional_usdt: Decimal::ZERO,
-                ..builtin_settings()
-            },
+                ..SCHEDULED
+            }),
             "requested_notional_usdt",
         ),
         (
-            Builtins {
+            drawdown(DrawdownSettings {
                 price_drawdown_threshold: dec!(1.01),
-                ..builtin_settings()
-            },
+                ..DRAWDOWN
+            }),
             "price_drawdown_threshold",
         ),
     ] {
-        let error = backtest(
-            &market,
-            &schedule,
-            dec!(0.01),
-            Strategies::Builtins(settings),
-        )
-        .unwrap_err();
+        let error = error.unwrap();
         assert!(matches!(error, BacktestError::InvalidInput(_)));
         assert!(error.to_string().contains(field));
     }
@@ -659,26 +678,185 @@ fn invalid_settings_and_inexact_positions_fail_the_run() {
         amount: dec!(0.00000001),
         ..schedule.deposits[0].clone()
     });
-    let error = backtest(
-        &market,
-        &schedule,
-        Decimal::ZERO,
-        Strategies::Builtins(builtin_settings()),
-    )
-    .unwrap_err();
+    let error = builtins(&market, &schedule, Decimal::ZERO).unwrap_err();
     assert_eq!(error, BacktestError::Arithmetic("summing deposits"));
 }
 
 #[test]
 fn validated_inputs_start_each_run_with_fresh_portfolios() {
     let (market, schedule) = fixture();
-    let inputs = trellis_backtest::BacktestInputs::new(&market, &schedule, dec!(0.01)).unwrap();
+    let inputs = BacktestInputs::new(&market, &schedule, dec!(0.01), Period::default()).unwrap();
     let run = || {
-        let result = inputs
-            .run(Strategies::Builtins(builtin_settings()))
-            .unwrap();
+        let result = run_builtins(&inputs).unwrap();
         assert_eq!(result.portfolios[0].summary.total_deposited_usdt, dec!(250));
         serde_json::to_vec(&result).unwrap()
     };
     assert_eq!(run(), run());
+}
+
+#[test]
+fn performance_matches_the_hand_worked_walkthrough() {
+    let (market, schedule) = walkthrough();
+    let result = serde_json::to_value(builtins(&market, &schedule, dec!(0.01)).unwrap()).unwrap();
+    // Scheduled equity at each close is 110, 99, 129 and its USDT is 110, 9, 9.
+    assert_eq!(
+        result["portfolios"][0]["performance"],
+        json!({
+            "time_weighted_return": "0.17272727",       // 129 / 110 - 1
+            "max_portfolio_drawdown": "0.10000000",     // 1 - 99 / 110
+            "average_buy_price_usdt": "10000.00000000",
+            "average_cash_share": "0.38689218",         // (1 + 9/99 + 9/129) / 3
+        })
+    );
+    // Drawdown equity is 110, 110, 139.43476848. It never falls below its peak.
+    assert_eq!(
+        result["portfolios"][1]["performance"],
+        json!({
+            "time_weighted_return": "0.26758880",
+            "max_portfolio_drawdown": "0.00000000",
+            "average_buy_price_usdt": "9200.00000000",
+            "average_cash_share": "0.68818222",         // (1 + 1 + 9.00004848/139.43476848) / 3
+        })
+    );
+}
+
+#[test]
+fn a_deposit_is_not_a_gain_and_does_not_hide_a_loss() {
+    let (market, mut schedule) = walkthrough();
+    let before = builtins(&market, &schedule, dec!(0.01)).unwrap();
+    // Arrives at the close of B, after the scheduled portfolio has fallen 10%.
+    schedule.deposits.push(trellis_backtest::Deposit {
+        id: "late".into(),
+        time: market.candles[1].close_time,
+        amount: dec!(1000),
+    });
+    let after = builtins(&market, &schedule, dec!(0.01)).unwrap();
+    let [before, after] = [before, after].map(|result| result.portfolios[0].performance);
+    assert_eq!(before.max_portfolio_drawdown, Some(dec!(0.1)));
+    assert_eq!(after.max_portfolio_drawdown, Some(dec!(0.1)));
+    // 99 / 110 over the first two candles, then 1129 / 1099 with the deposit in place.
+    assert_eq!(after.time_weighted_return, Some(dec!(-0.07543221)));
+}
+
+#[test]
+fn unfunded_portfolios_have_no_performance() {
+    let (market, mut schedule) = walkthrough();
+    schedule.deposits[0].time = market.candles[2].close_time;
+    let result = builtins(&market, &schedule, dec!(0.01)).unwrap();
+    let performance = serde_json::to_value(result.portfolios[0].performance).unwrap();
+    assert_eq!(
+        performance,
+        json!({
+            "time_weighted_return": null, "max_portfolio_drawdown": null,
+            "average_buy_price_usdt": null, "average_cash_share": null,
+        })
+    );
+}
+
+#[test]
+fn a_period_selects_whole_candles_and_the_deposits_inside_it() {
+    let (market, mut schedule) = walkthrough();
+    let [first, second, third] = [0, 1, 2].map(|index| market.candles[index].open_time);
+    let end = market.candles[2].close_time;
+    // Deposits at the open of each candle and at the final close.
+    schedule.deposits = [("a", first), ("b", second), ("c", third), ("end", end)]
+        .map(|(id, time)| trellis_backtest::Deposit {
+            id: id.into(),
+            time,
+            amount: dec!(10),
+        })
+        .into();
+    for (from, to, covers, deposited, outside) in [
+        (None, None, (first, end), dec!(40), 0),
+        (Some(second), None, (second, end), dec!(30), 1),
+        // The end is exclusive for deposits, so adjacent periods never share one.
+        (None, Some(third), (first, third), dec!(20), 2),
+        (Some(third), Some(end), (third, end), dec!(10), 3),
+    ] {
+        let period = Period { from, to };
+        let inputs = BacktestInputs::new(&market, &schedule, dec!(0.01), period).unwrap();
+        let result = run_builtins(&inputs).unwrap();
+        assert_eq!((result.period.from, result.period.to), covers);
+        assert_eq!(result.period.deposits_outside, outside);
+        let summary = &result.portfolios[0].summary;
+        assert_eq!(summary.total_deposited_usdt, deposited);
+        let result = serde_json::to_value(&result).unwrap();
+        assert_eq!(events(&result, "candle_open")[0]["candle_index"], 0);
+    }
+
+    let noon = "2026-01-02T12:00:00Z".parse().unwrap();
+    for (from, to, message) in [
+        (Some(noon), None, "must match a candle open"),
+        (None, Some(noon), "must match a candle close"),
+        (Some(end), None, "must match a candle open"),
+        (Some(third), Some(second), "from must be before to"),
+        (Some(second), Some(second), "from must be before to"),
+    ] {
+        let period = Period { from, to };
+        let error = BacktestInputs::new(&market, &schedule, dec!(0.01), period)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+
+    // Later deposits are an error only when no end was requested.
+    schedule.deposits[3].time = "2027-01-01T00:00:00Z".parse().unwrap();
+    let with_end =
+        |to| BacktestInputs::new(&market, &schedule, dec!(0.01), Period { from: None, to }).is_ok();
+    assert!(with_end(Some(end)) && !with_end(None));
+}
+
+#[test]
+fn compared_strategies_trade_as_they_would_alone() {
+    let (market, schedule) = fixture();
+    let decisions = || Script {
+        decisions: [buy("100"), sell("0.004"), buy("500")].into(),
+        ..Script::default()
+    };
+    let compared = {
+        let (mut script, mut other) = (decisions(), Scheduled::new(SCHEDULED).unwrap());
+        let runs = vec![
+            StrategyRun {
+                portfolio: "other",
+                strategy: &mut other,
+            },
+            StrategyRun {
+                portfolio: "scripted",
+                strategy: &mut script,
+            },
+        ];
+        let result = backtest(&market, &schedule, dec!(0.01), runs).unwrap();
+        (serde_json::to_value(result).unwrap(), script.contexts)
+    };
+    let alone = scripted(
+        &market,
+        &schedule,
+        dec!(0.01),
+        [buy("100"), sell("0.004"), buy("500")],
+    );
+    assert_eq!(compared.1, alone.1);
+    assert_eq!(compared.0["portfolios"][1], alone.0["portfolios"][0]);
+}
+
+#[test]
+fn portfolio_names_must_be_distinct_and_nonempty() {
+    let (market, schedule) = fixture();
+    for (names, message) in [
+        (&["same", "same"][..], "used more than once"),
+        (&[""], "must be nonempty"),
+        (&[], "at least one strategy"),
+    ] {
+        let mut scripts: Vec<_> = names.iter().map(|_| Script::default()).collect();
+        let runs = names
+            .iter()
+            .zip(&mut scripts)
+            .map(|(portfolio, strategy)| StrategyRun {
+                portfolio,
+                strategy,
+            })
+            .collect();
+        let error = backtest(&market, &schedule, dec!(0.01), runs).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
 }

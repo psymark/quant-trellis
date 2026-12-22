@@ -75,7 +75,7 @@ def reconcile(result):
         assert positions == {"USDT": Decimal(usdt), "BTC": Decimal(btc)}
     assert next(ledger_entries, None) is None
     portfolio, = result["portfolios"]
-    assert portfolio["strategy_id"] == "staged-entry"
+    assert portfolio["portfolio"] == "staged-entry"
     assert portfolio["summary"] == {
         "position_usdt": "146.02002424", "position_btc": "0.01143478",
         "btc_position_value_usdt": "125.78258000", "equity_usdt": "271.80260424",
@@ -100,13 +100,14 @@ def check(directory):
     renamed = strategy.rename(directory / "renamed.py")
     assert raw == run(candles, renamed)
     result = json.loads(raw)
-    assert result["schema"] == "quant-trellis.backtest.v3"
+    assert result["schema"] == "quant-trellis.backtest.v4"
     assert result["trading_pair"] == "BTC/USDT"
     assert result["settings"] == {"fee_rate": "0.01"}
     assert result["candles_sha256"] == digest(candles)
     assert result["deposits_sha256"] == digest(deposits)
     assert result["engine"]["executable_sha256"] == digest(BINARY)
     meta, = result["strategies"]
+    assert meta["portfolio"] == "staged-entry"
     assert (meta["id"], meta["version"], meta["api_version"]) == ("staged-entry", "1.0.0", 2)
     assert meta["source_sha256"] == digest(renamed)
     assert meta["python"]["executable_sha256"] == digest(Path(sys.executable))

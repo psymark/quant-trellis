@@ -658,6 +658,7 @@ name = "trellis-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "jiff",
  "rust_decimal",
  "semver",
  "serde",

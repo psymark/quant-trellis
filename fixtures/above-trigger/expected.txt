@@ -1,7 +1,8 @@
-BTC/USDT | quant-trellis.backtest.v3 | next-open fills
-Settings requested_notional_usdt=100 price_drawdown_threshold=0.10 fee_rate=0.01 scheduled_every=7
-Strategy "scheduled" v2.0.0
-Strategy "drawdown" v2.0.0
+BTC/USDT | quant-trellis.backtest.v4 | next-open fills
+Settings fee_rate=0.01
+Period from=2026-01-01T00:00:00Z to=2026-01-04T00:00:00Z deposits_outside=0
+Strategy "scheduled" v2.0.0 requested_notional_usdt=100 scheduled_every=7
+Strategy "drawdown" v2.0.0 requested_notional_usdt=100 price_drawdown_threshold=0.10
 
 #1 2026-01-01T00:00:00Z  "scheduled" deposit amount=110.00000000 deposit_id=c1 ledger_entry_id=#2
 #2 2026-01-01T00:00:00Z  "scheduled" ledger_entry amount=110.00000000 asset=USDT position_after=110.00000000 cause_id=#1
@@ -28,3 +29,7 @@ Strategy "drawdown" v2.0.0
 Final positions
 "scheduled" position_btc=0.01000000 btc_position_value_usdt=120.00000000 position_usdt=9.00000000 equity_usdt=129.00000000 total_deposited_usdt=110.00000000 total_fees_usdt=1.00000000
 "drawdown" position_btc=0.00000000 btc_position_value_usdt=0.00000000 position_usdt=110.00000000 equity_usdt=110.00000000 total_deposited_usdt=110.00000000 total_fees_usdt=0.00000000
+
+Performance
+"scheduled" time_weighted_return=0.17272727 max_portfolio_drawdown=0.05454545 average_buy_price_usdt=10000.00000000 average_cash_share=0.38543530
+"drawdown" time_weighted_return=0.00000000 max_portfolio_drawdown=0.00000000 average_buy_price_usdt=none average_cash_share=1.00000000

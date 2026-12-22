@@ -1,11 +1,8 @@
 {
-  "schema": "quant-trellis.backtest.v3",
+  "schema": "quant-trellis.backtest.v4",
   "trading_pair": "BTC/USDT",
   "settings": {
-    "fee_rate": "0.01",
-    "requested_notional_usdt": "100",
-    "scheduled_every": 7,
-    "price_drawdown_threshold": "0.10"
+    "fee_rate": "0.01"
   },
   "engine": {
     "executable_sha256": "<executable_sha256>",
@@ -15,14 +12,29 @@
   "deposits_sha256": "d2a73abbf3e1d7abc65a3226c4778cba4b0589dfc2f7bf6a0d851f7497e2c964",
   "strategies": [
     {
+      "portfolio": "scheduled",
       "id": "scheduled",
-      "version": "2.0.0"
+      "version": "2.0.0",
+      "settings": {
+        "requested_notional_usdt": "100",
+        "scheduled_every": 7
+      }
     },
     {
+      "portfolio": "drawdown",
       "id": "drawdown",
-      "version": "2.0.0"
+      "version": "2.0.0",
+      "settings": {
+        "requested_notional_usdt": "100",
+        "price_drawdown_threshold": "0.10"
+      }
     }
   ],
+  "period": {
+    "from": "2026-01-01T00:00:00Z",
+    "to": "2026-01-04T00:00:00Z",
+    "deposits_outside": 0
+  },
   "events": [
     {
       "id": 1,
@@ -294,7 +306,7 @@
   ],
   "portfolios": [
     {
-      "strategy_id": "scheduled",
+      "portfolio": "scheduled",
       "summary": {
         "position_usdt": "9.00000000",
         "position_btc": "0.01000000",
@@ -302,10 +314,16 @@
         "equity_usdt": "129.00000000",
         "total_deposited_usdt": "110.00000000",
         "total_fees_usdt": "1.00000000"
+      },
+      "performance": {
+        "time_weighted_return": "0.17272727",
+        "max_portfolio_drawdown": "0.10000000",
+        "average_buy_price_usdt": "10000.00000000",
+        "average_cash_share": "0.38689218"
       }
     },
     {
-      "strategy_id": "drawdown",
+      "portfolio": "drawdown",
       "summary": {
         "position_usdt": "9.00004848",
         "position_btc": "0.01086956",
@@ -313,6 +331,12 @@
         "equity_usdt": "139.43476848",
         "total_deposited_usdt": "110.00000000",
         "total_fees_usdt": "0.99999952"
+      },
+      "performance": {
+        "time_weighted_return": "0.26758880",
+        "max_portfolio_drawdown": "0.00000000",
+        "average_buy_price_usdt": "9200.00000000",
+        "average_cash_share": "0.68818222"
       }
     }
   ]

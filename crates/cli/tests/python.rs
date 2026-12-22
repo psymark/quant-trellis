@@ -235,6 +235,83 @@ fn bare_interpreter_skips_path_entries_without_execute_access() {
     );
 }
 
+/// Two revisions of one strategy, and a built-in, each trade as they would alone.
+#[test]
+fn compares_python_strategies_that_share_an_id() {
+    let revision = |notional: &str| {
+        format!(
+            r"
+bought = False
+def on_close(context):
+    global bought
+    if bought:
+        return {{'action': 'hold', 'reason': 'Bought'}}
+    bought = True
+    return {{'action': 'buy', 'requested_notional_usdt': '{notional}', 'reason': 'Enter'}}
+"
+        )
+    };
+    let files = [TempFiles::new(), TempFiles::new()];
+    let small = files[0].strategy(&revision("50"));
+    let large = files[1].strategy(&revision("100"));
+    let candles = fixture("candles.json");
+    let compare = || {
+        backtest(&small, &candles)
+            .arg("--strategy")
+            .arg(&large)
+            .args(["--strategy", "builtin:scheduled"])
+            .output()
+            .unwrap()
+    };
+    let output = compare();
+    assert_eq!(output.stdout, compare().stdout);
+    let compared = parse(&output);
+    let names = |list: &str| {
+        compared[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["portfolio"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected = ["context-test#1", "context-test#2", "scheduled"];
+    assert_eq!(names("strategies"), expected);
+    assert_eq!(names("portfolios"), expected);
+    assert_ne!(
+        compared["strategies"][0]["source_sha256"],
+        compared["strategies"][1]["source_sha256"]
+    );
+    for (index, strategy) in [small, large].iter().enumerate() {
+        let alone = parse(&backtest(strategy, &candles).output().unwrap());
+        assert_eq!(alone["portfolios"][0]["portfolio"], "context-test");
+        for part in ["summary", "performance"] {
+            assert_eq!(
+                compared["portfolios"][index][part],
+                alone["portfolios"][0][part]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failing_strategy_is_named_and_prevents_the_comparison() {
+    let files = [TempFiles::new(), TempFiles::new()];
+    let hold = "def on_close(context):\n    return {'action': 'hold', 'reason': 'Wait'}\n";
+    let good = files[0].strategy(hold);
+    let bad = files[1].strategy("def on_close(context):\n    raise ValueError('broken')\n");
+    let output = backtest(&good, &fixture("candles.json"))
+        .arg("--strategy")
+        .arg(&bad)
+        .output()
+        .unwrap();
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("context-test#2") && stderr.contains("broken"),
+        "{stderr}"
+    );
+}
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/programmable-backtest")

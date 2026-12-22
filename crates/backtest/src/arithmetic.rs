@@ -14,6 +14,13 @@ pub(crate) fn floor_btc_quantity(requested_notional: Decimal, open: Decimal) -> 
     from_units(units, DECIMAL_PLACES)
 }
 
+/// Divide two non-negative decimals and round the exact quotient half up.
+pub(crate) fn round_quotient(numerator: Decimal, denominator: Decimal) -> Option<Decimal> {
+    // floor(x + 1/2) equals floor((floor(2x) + 1) / 2), so no remainder is needed.
+    let (doubled, _) = quotient_in_scaled_units(add_exact(numerator, numerator)?, denominator)?;
+    from_units(doubled.checked_add(1)? / 2, DECIMAL_PLACES)
+}
+
 pub(crate) fn floor_price_drawdown(peak: Decimal, close: Decimal) -> Option<Decimal> {
     // floor(1 - close / peak) at eight decimal places is one whole minus the
     // close / peak ratio rounded up to the same precision.

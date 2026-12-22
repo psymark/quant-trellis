@@ -6,18 +6,20 @@ use jiff::Timestamp;
 use rust_decimal::Decimal;
 use serde::{Serialize, Serializer, ser};
 
-use crate::{Decision, Side, format_eight_places};
+use crate::{Decision, Performance, ResolvedPeriod, Side, format_eight_places};
 
 #[derive(Debug, Serialize)]
 pub struct BacktestResult {
+    pub period: ResolvedPeriod,
     pub events: Vec<Event>,
     pub portfolios: Vec<PortfolioResult>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct PortfolioResult {
-    pub strategy_id: String,
+    pub portfolio: String,
     pub summary: PortfolioSummary,
+    pub performance: Performance,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,13 +193,33 @@ pub struct LedgerEntry {
     pub position_after: Decimal,
 }
 
-fn write_eight_places<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn write_eight_places<S: Serializer>(
+    value: &Decimal,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     let formatted = format_eight_places(*value).ok_or_else(|| {
         ser::Error::custom("amount cannot be formatted exactly at 8 decimal places")
     })?;
     serializer.serialize_str(&formatted)
 }
 
-fn write_timestamp<S: Serializer>(time: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
+#[expect(
+    clippy::ref_option,
+    reason = "serde passes serialize_with a reference to the field"
+)]
+pub(crate) fn write_optional_eight_places<S: Serializer>(
+    value: &Option<Decimal>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(value) => write_eight_places(value, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+pub(crate) fn write_timestamp<S: Serializer>(
+    time: &Timestamp,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.collect_str(time)
 }

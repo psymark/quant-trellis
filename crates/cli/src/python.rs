@@ -19,17 +19,22 @@ pub struct Worker {
     connection: Connection,
 }
 
-#[derive(Serialize)]
-pub struct Metadata {
-    api_version: u8,
+/// The name and version a strategy file declares.
+pub struct Identity {
     pub id: String,
-    python: PythonIdentity,
-    source_sha256: String,
     pub version: String,
 }
 
+/// What ran, for reproducing the result.
+#[derive(Serialize)]
+pub struct Provenance {
+    api_version: u8,
+    python: PythonIdentity,
+    source_sha256: String,
+}
+
 impl Worker {
-    pub fn start(python: &Path, source: &[u8]) -> Result<(Self, Metadata), String> {
+    pub fn start(python: &Path, source: &[u8]) -> Result<(Self, Identity, Provenance), String> {
         if source.len() >= MAX_MESSAGE_BYTES {
             return Err("Python strategy source exceeds the worker message limit".into());
         }
@@ -48,14 +53,16 @@ impl Worker {
         }
         semver::Version::parse(&strategy.version)
             .map_err(|error| format!("STRATEGY_VERSION must be a semantic version: {error}"))?;
-        let metadata = Metadata {
+        let identity = Identity {
             id: strategy.id,
             version: strategy.version,
+        };
+        let provenance = Provenance {
             api_version: strategy.api_version,
             source_sha256: sha256(source),
             python,
         };
-        Ok((Self { connection }, metadata))
+        Ok((Self { connection }, identity, provenance))
     }
 
     pub fn finish(mut self) -> Result<(), String> {

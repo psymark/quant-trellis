@@ -32,6 +32,16 @@ pub struct CandleSource {
     pub csv_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp_unit: Option<String>,
+    /// The files joined to make this one, in time order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<SourcePart>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourcePart {
+    pub csv_sha256: String,
+    pub timestamp_unit: String,
 }
 
 impl<'de> Deserialize<'de> for CandleFile {
@@ -68,6 +78,8 @@ impl<'de> Deserialize<'de> for CandleSource {
             kind: String,
             csv_sha256: Option<String>,
             timestamp_unit: Option<String>,
+            #[serde(default)]
+            parts: Vec<Record<SourcePart>>,
         }
 
         let fields: Fields = object(source)?;
@@ -75,6 +87,7 @@ impl<'de> Deserialize<'de> for CandleSource {
             kind: fields.kind,
             csv_sha256: fields.csv_sha256,
             timestamp_unit: fields.timestamp_unit,
+            parts: fields.parts.into_iter().map(|Record(part)| part).collect(),
         })
     }
 }
@@ -212,15 +225,26 @@ impl CandleSource {
         if self.kind.is_empty() {
             return Err("source.kind must be nonempty".into());
         }
-        if self.csv_sha256.as_ref().is_some_and(|digest| {
-            digest.len() != 64 || !digest.bytes().all(|digit| digit.is_ascii_hexdigit())
-        }) {
-            return Err("source.csv_sha256 must contain 64 hexadecimal digits".into());
+        if let Some(digest) = &self.csv_sha256 {
+            check_digest(digest).map_err(|message| format!("source.{message}"))?;
         }
         if let Some(unit) = &self.timestamp_unit {
             timestamp_parser(unit).map_err(|message| format!("source.{message}"))?;
         }
+        for (index, part) in self.parts.iter().enumerate() {
+            check_digest(&part.csv_sha256)
+                .and_then(|()| timestamp_parser(&part.timestamp_unit).map(|_| ()))
+                .map_err(|message| format!("source.parts[{index}].{message}"))?;
+        }
         Ok(())
+    }
+}
+
+fn check_digest(digest: &str) -> Result<(), String> {
+    if digest.len() == 64 && digest.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err("csv_sha256 must contain 64 hexadecimal digits".into())
     }
 }
 
@@ -318,12 +342,68 @@ pub fn import_binance(bytes: &[u8], interval: &str, unit: &str) -> Result<Candle
             kind: "binance_spot_csv".into(),
             csv_sha256: Some(sha256(bytes)),
             timestamp_unit: Some(unit.into()),
+            parts: Vec::new(),
         },
         label: None,
         candles,
     };
     market.validate().map_err(|error| error.to_string())?;
     Ok(market)
+}
+
+/// Tell milliseconds from microseconds by the first open time. Millisecond
+/// values stay below the limit until the year 5138, and microsecond values
+/// have been above it since 1973.
+pub fn detect_binance_timestamp_unit(bytes: &[u8]) -> Result<&'static str, String> {
+    const FIRST_MICROSECOND_VALUE: i64 = 100_000_000_000_000;
+    let digits = bytes.split(|byte| *byte == b',').next().unwrap_or_default();
+    let open_time = std::str::from_utf8(digits)
+        .ok()
+        .and_then(|text| text.parse::<i64>().ok())
+        .ok_or("CSV row 1: open_time must be an integer to detect its timestamp unit")?;
+    Ok(if open_time < FIRST_MICROSECOND_VALUE {
+        "ms"
+    } else {
+        "us"
+    })
+}
+
+/// Join imported files given in time order. The first candle of each must open
+/// when the last candle of the one before it closes.
+pub fn join_candles(files: Vec<CandleFile>) -> Result<CandleFile, String> {
+    let mut files = files.into_iter();
+    let mut joined = files.next().ok_or("no candle files to join")?;
+    if files.len() == 0 {
+        return Ok(joined);
+    }
+    joined.source.parts = vec![source_part(&mut joined.source)?];
+    for mut file in files {
+        let (previous, next) = (joined.candles.last(), file.candles.first());
+        if let (Some(previous), Some(next)) = (previous, next)
+            && previous.close_time != next.open_time
+        {
+            return Err(format!(
+                "candles closing at {} are followed by a file opening at {}, expected adjacent files in time order",
+                previous.close_time, next.open_time
+            ));
+        }
+        joined.source.parts.push(source_part(&mut file.source)?);
+        joined.candles.append(&mut file.candles);
+    }
+    joined.validate().map_err(|error| error.to_string())?;
+    Ok(joined)
+}
+
+fn source_part(source: &mut CandleSource) -> Result<SourcePart, String> {
+    let (Some(csv_sha256), Some(timestamp_unit)) =
+        (source.csv_sha256.take(), source.timestamp_unit.take())
+    else {
+        return Err("only files imported from CSV can be joined".into());
+    };
+    Ok(SourcePart {
+        csv_sha256,
+        timestamp_unit,
+    })
 }
 
 fn parse_binance_row(
